@@ -7,24 +7,12 @@ export const slots = Array.from({ length: 30 }, (_, i) => ({
     ["09:00", "10:30", "12:00", "14:00", "15:30", "17:00"][i < 25 ? i % 5 : 5],
 }));
 export const score = (r) =>
-  Math.round(
-    Number(r.assessment) * (r.weight ?? 40) +
-      Number(r.exam) * (100 - (r.weight ?? 40)),
-  ) / 100;
-export function points(mark) {
-  return [
-    [80, 4],
-    [75, 3.75],
-    [70, 3.5],
-    [65, 3.25],
-    [60, 3],
-    [55, 2.75],
-    [50, 2.5],
-    [45, 2.25],
-    [40, 2],
-    [0, 0],
-  ].find(([cut]) => mark >= cut)[1];
-}
+  r.published && r.grade_mark != null
+    ? Number(r.grade_mark)
+    : Math.round(
+        Number(r.assessment) * (r.weight ?? 40) +
+          Number(r.exam) * (100 - (r.weight ?? 40)),
+      ) / 100;
 export async function rows(db, sql, args = []) {
   return (await db.execute(sql, args))[0];
 }
@@ -69,7 +57,7 @@ export async function records(db, user) {
   const regs =
     admin || student || teacher || advisor
       ? await read(
-          `SELECT r.*,u.name student_name,c.code,c.name course_name,c.credits,o.course,o.term,o.teacher,o.section,COALESCE(mp.coursework_weight,40) weight,t.starts_on term_start,t.code semester,g.assessment,g.exam,g.published, (SELECT ROUND(AVG(COALESCE(atn.present,0))*100,1) FROM class_sessions cs LEFT JOIN attendance atn ON atn.reg=r.id AND atn.day=cs.day LEFT JOIN attendance_status ast ON ast.reg=atn.reg AND ast.day=cs.day WHERE cs.offering=r.offering AND cs.status='Held' AND COALESCE(ast.status,'Absent')<>'Excused') attendance FROM registrations r JOIN users u ON u.id=r.student JOIN offerings o ON o.id=r.offering JOIN semesters t ON t.id=o.term JOIN courses c ON c.id=o.course LEFT JOIN marking_policy mp ON mp.offering=o.id LEFT JOIN results g ON g.reg=r.id ${student ? "AND g.published=1" : ""} WHERE ${admin ? "1=1" : student ? "r.student=?" : teacher ? "o.teacher=?" : "EXISTS (SELECT 1 FROM advising a WHERE a.student=r.student AND a.advisor=?)"} ORDER BY t.starts_on DESC,r.id`,
+          `SELECT r.*,COALESCE(regd.attempt_type,'Regular') attempt_type,regd.previous_reg,u.name student_name,c.code,c.name course_name,c.credits,o.course,o.term,o.teacher,o.section,COALESCE(mp.coursework_weight,40) weight,t.starts_on term_start,t.code semester,g.assessment,g.exam,g.published, (SELECT ROUND(AVG(COALESCE(atn.present,0))*100,1) FROM class_sessions cs LEFT JOIN attendance atn ON atn.reg=r.id AND atn.day=cs.day LEFT JOIN attendance_status ast ON ast.reg=atn.reg AND ast.day=cs.day WHERE cs.offering=r.offering AND cs.status='Held' AND COALESCE(ast.status,'Absent')<>'Excused') attendance FROM registrations r LEFT JOIN registration_details regd ON regd.reg=r.id JOIN users u ON u.id=r.student JOIN offerings o ON o.id=r.offering JOIN semesters t ON t.id=o.term JOIN courses c ON c.id=o.course LEFT JOIN marking_policy mp ON mp.offering=o.id LEFT JOIN results g ON g.reg=r.id ${student ? "AND g.published=1" : ""} WHERE ${admin ? "1=1" : student ? "r.student=?" : teacher ? "o.teacher=?" : "EXISTS (SELECT 1 FROM advising a WHERE a.student=r.student AND a.advisor=?)"} ORDER BY t.starts_on DESC,r.id`,
           admin ? [] : [id],
         )
       : [];
@@ -116,7 +104,7 @@ export async function records(db, user) {
         )
       : [];
   const routine = await read(
-    `SELECT tt.*,o.term,c.code,o.section,u.name instructor,rm.name room_name FROM timetable tt JOIN offerings o ON o.id=tt.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher JOIN rooms rm ON rm.id=tt.room WHERE ${admin ? "1=1" : student ? "tt.published=1 AND EXISTS (SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved')" : teacher ? "tt.published=1 AND o.teacher=?" : "tt.published=1"} ORDER BY tt.slot`,
+    `SELECT tt.*,o.term,c.code,o.section,u.name instructor,rm.name room_name,ts.weekday,ts.start_time,ts.end_time FROM timetable tt JOIN time_slots ts ON ts.id=tt.slot JOIN offerings o ON o.id=tt.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher JOIN rooms rm ON rm.id=tt.room WHERE ${admin ? "1=1" : student ? "tt.published=1 AND EXISTS (SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved')" : teacher ? "tt.published=1 AND o.teacher=?" : "tt.published=1"} ORDER BY tt.slot`,
     student || teacher ? [id] : [],
   );
   const requirements = await read(
@@ -144,7 +132,7 @@ export async function records(db, user) {
   const attendance =
     admin || student || teacher || advisor
       ? await read(
-          `SELECT a.reg,a.day,a.present,o.term term_id,t.code semester,COALESCE(ast.status,CASE WHEN a.present=1 THEN 'Present' ELSE 'Absent' END) mark_status,cs.status session_status,c.code,u.name student_name FROM attendance a LEFT JOIN attendance_status ast ON ast.reg=a.reg AND ast.day=a.day JOIN registrations r ON r.id=a.reg JOIN class_sessions cs ON cs.offering=r.offering AND cs.day=a.day JOIN users u ON u.id=r.student JOIN offerings o ON o.id=r.offering JOIN semesters t ON t.id=o.term JOIN courses c ON c.id=o.course WHERE ${admin ? "1=1" : teacher ? "o.teacher=?" : student ? "r.student=?" : "EXISTS(SELECT 1 FROM advising v WHERE v.student=r.student AND v.advisor=?)"} ORDER BY a.day DESC`,
+          `SELECT r.id reg,cs.day,COALESCE(a.present,0) present,o.term term_id,t.code semester,COALESCE(ast.status,CASE WHEN a.present=1 THEN 'Present' ELSE 'Absent' END) mark_status,cs.status session_status,c.code,u.name student_name FROM registrations r JOIN class_sessions cs ON cs.offering=r.offering LEFT JOIN attendance a ON a.reg=r.id AND a.day=cs.day LEFT JOIN attendance_status ast ON ast.reg=a.reg AND ast.day=a.day JOIN users u ON u.id=r.student JOIN offerings o ON o.id=r.offering JOIN semesters t ON t.id=o.term JOIN courses c ON c.id=o.course WHERE r.status='Approved' AND ${admin ? "1=1" : teacher ? "o.teacher=?" : student ? "r.student=?" : "EXISTS(SELECT 1 FROM advising v WHERE v.student=r.student AND v.advisor=?)"} ORDER BY cs.day DESC`,
           admin ? [] : [id],
         )
       : [];
@@ -192,7 +180,7 @@ export function eligible(person, offer, regs, requirements) {
   const own = regs.filter((r) => r.student === person.id);
   const passed = new Set(
     own
-      .filter((r) => r.published && (r.grade_points ?? points(score(r))) > 0)
+      .filter((r) => officialResult(r) && r.grade_points > 0)
       .map((r) => r.course),
   );
   return (
@@ -217,79 +205,37 @@ export function eligible(person, offer, regs, requirements) {
           own.some(
             (x) =>
               x.course === r.required_course &&
-              x.published &&
-              (x.grade_points ?? points(score(x))) >= Number(r.minimum ?? 0),
+              officialResult(x) &&
+              x.grade_points >= Number(r.minimum ?? 0),
           ),
       )
   );
 }
-export function performance(records, training) {
-  const results = records.filter((r) => r.published);
+export const officialResult = (r) =>
+  Boolean(r.published) &&
+  r.grade_points != null &&
+  Number.isFinite(Number(r.grade_points)) &&
+  ["Published", "Locked"].includes(r.result_state);
+export function performance(records) {
+  const results = records.filter(officialResult);
   const credits = results.reduce((n, r) => n + Number(r.credits), 0);
   const passed = new Map(
     results
-      .filter((r) => (r.grade_points ?? points(score(r))) > 0)
+      .filter((r) => r.grade_points > 0)
       .map((r) => [r.course, Number(r.credits)]),
   );
   const cgpa = credits
     ? Number(
         (
-          results.reduce(
-            (n, r) => n + (r.grade_points ?? points(score(r))) * r.credits,
-            0,
-          ) / credits
+          results.reduce((n, r) => n + Number(r.grade_points) * r.credits, 0) /
+          credits
         ).toFixed(2),
       )
     : null;
-  const forecasts = records
-    .filter((r) => r.status === "Approved" && !r.published)
-    .map((r) => {
-      const hasAttendance = r.attendance != null,
-        hasAssessment = r.assessment != null;
-      const neighbors = training
-        .filter(
-          (t) =>
-            t.id !== r.id &&
-            t.student !== r.student &&
-            t.attendance != null &&
-            t.assessment != null &&
-            t.term_end < r.term_start,
-        )
-        .map((t) => ({
-          target: score(t),
-          distance: Math.hypot(
-            hasAttendance ? t.attendance - r.attendance : 0,
-            hasAssessment ? t.assessment - r.assessment : 0,
-          ),
-        }))
-        .sort((a, b) => a.distance - b.distance)
-        .slice(0, 5);
-      const prediction =
-        neighbors.length >= 3 && (hasAttendance || hasAssessment)
-          ? Math.round(
-              neighbors.reduce((s, t) => s + t.target / (1 + t.distance), 0) /
-                neighbors.reduce((s, t) => s + 1 / (1 + t.distance), 0),
-            )
-          : null;
-      const reasons = [];
-      if (hasAttendance && Number(r.attendance) < 75)
-        reasons.push("Attendance below 75%");
-      if (hasAssessment && Number(r.assessment) < 40)
-        reasons.push("Assessment below 40");
-      if (prediction !== null && prediction < 50)
-        reasons.push("Estimated mark below 50");
-      return {
-        course: r.code,
-        attendance: r.attendance,
-        prediction,
-        neighbors: neighbors.length,
-        warning: reasons.join(" · ") || "—",
-      };
-    });
   return {
     cgpa,
     attempted: credits,
     earned: [...passed.values()].reduce((a, b) => a + b, 0),
-    forecasts,
+    forecasts: [],
   };
 }

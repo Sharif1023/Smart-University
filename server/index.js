@@ -3,17 +3,23 @@ import { pool } from "./db.js";
 try {
   await pool.query("SELECT 1");
   const [[schema]] = await pool.query(
-    "SELECT COUNT(*) AS ready FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='users'",
+    "SELECT COUNT(*) AS ready FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','schema_migrations','profile_update_requests','course_evaluation_periods','course_evaluation_responses','advising_meetings','university_email_accounts','university_email_policy','program_curricula','curriculum_requirements','protected_material_files','student_service_policy','student_identity_references','admit_card_permissions')",
   );
-  if (Number(schema.ready) !== 1)
-    throw Error("Database schema is not initialized. Run `npm.cmd run db:setup` first.");
+  if (Number(schema.ready) !== 14)
+    throw Error(
+      "Database schema is not initialized. Run `npm.cmd run db:setup` first.",
+    );
 } catch (error) {
   console.error("MySQL connection or schema check failed:", error.message);
   await pool.end();
   process.exit(1);
 }
 const requestedPort = Number(process.env.PORT || 4000);
-if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535)
+if (
+  !Number.isInteger(requestedPort) ||
+  requestedPort < 1 ||
+  requestedPort > 65535
+)
   throw Error("PORT in .env must be between 1 and 65535.");
 const host = process.env.HOST || "127.0.0.1";
 let server;
@@ -35,8 +41,16 @@ const defaultOrigins = [
   `http://localhost:${requestedPort}`,
   `http://127.0.0.1:${requestedPort}`,
 ];
-if (!process.env.APP_ORIGIN || defaultOrigins.includes(process.env.APP_ORIGIN))
+if (!process.env.APP_ORIGIN)
   process.env.APP_ORIGIN = `http://localhost:${port}`;
+else if (
+  port !== requestedPort &&
+  defaultOrigins.includes(process.env.APP_ORIGIN)
+) {
+  const origin = new URL(process.env.APP_ORIGIN);
+  origin.port = String(port);
+  process.env.APP_ORIGIN = origin.origin;
+}
 if (port !== requestedPort)
   console.log(`Port ${requestedPort} is busy; using ${port} instead.`);
 console.log(`Campus API ready at http://localhost:${port}`);

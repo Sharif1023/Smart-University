@@ -1,15 +1,20 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, useLoad, useSemesterId, Status } from "./shared";
 type Opt = { id: string | number; label: string };
-type Field = { key: string; type: string; choices?: Opt[]; defaultValue?: string };
+type Field = {
+  key: string;
+  type: string;
+  choices?: Opt[];
+  defaultValue?: string;
+};
 type Action = { key: string; title: string; fields: Field[] };
-type Grid = {
+export type Grid = {
   title: string;
   columns: string[];
   items: Record<string, string | number | null>[];
 };
 type Group = { tables: Grid[]; forms: Action[] };
-type Workspace = {
+export type Workspace = {
   phase4: boolean;
   role: string;
   settings: {
@@ -19,31 +24,20 @@ type Workspace = {
   };
   groups: Record<string, Group>;
   metrics: { label: string; value: string | number }[];
-  semester: { id: number; code: string; name: string; starts_on: string; ends_on: string };
-  semesterStats: { courses: number; registrations: number; invoices: number; balance: number };
+  semester: {
+    id: number;
+    code: string;
+    name: string;
+    starts_on: string;
+    ends_on: string;
+  };
+  semesterStats: {
+    courses: number;
+    registrations: number;
+    invoices: number;
+    balance: number;
+  };
 };
-function WhatIfGpa({ current, attempted }: { current: number | null; attempted: number }) {
-  const [credits, setCredits] = useState("3"),
-    [grade, setGrade] = useState("3.5"),
-    nextCredits = Number(credits),
-    nextGrade = Number(grade),
-    estimate =
-      nextCredits > 0 && nextGrade >= 0 && nextGrade <= 4
-        ? Number((((current ?? 0) * attempted + nextGrade * nextCredits) / (attempted + nextCredits)).toFixed(2))
-        : null;
-  return (
-    <section className="panel what-if">
-      <h3>What-if GPA calculator</h3>
-      <p className="muted">Estimate one hypothetical new course using your published GPA. This stays in your browser and does not change your academic record.</p>
-      <div className="what-if-fields">
-        <label>Hypothetical credits<input type="number" min="0.5" max="20" step="0.5" value={credits} onChange={(e) => setCredits(e.target.value)} /></label>
-        <label>Hypothetical grade points<input type="number" min="0" max="4" step="0.01" value={grade} onChange={(e) => setGrade(e.target.value)} /></label>
-      </div>
-      <p>Estimated GPA after this scenario: <strong>{estimate === null ? "Enter valid values" : estimate.toFixed(2)}</strong></p>
-      <small className="muted">Current published GPA: {current === null ? "not available yet" : current.toFixed(2)} · attempted credits: {attempted}</small>
-    </section>
-  );
-}
 const labels: Record<string, string> = {
   weight: "Coursework weight (%)",
   reg: "Student registration",
@@ -93,11 +87,18 @@ const labels: Record<string, string> = {
   invoice: "Semester invoice",
   semester: "Semester",
   semester_id: "Semester",
+  audience: "Notice category",
   reason: "Reason or note",
 };
 const label = (s: string) =>
   labels[s] || s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-function Form({ action, saved }: { action: Action; saved: () => void }) {
+export function WorkflowForm({
+  action,
+  saved,
+}: {
+  action: Action;
+  saved: () => void;
+}) {
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -246,18 +247,43 @@ function TranscriptDownload() {
         return '"' + text.replaceAll('"', '""') + '"';
       };
       const lines = [
-        ["Student ID", data.student?.student_no, "Student name", data.student?.name],
+        [
+          "Student ID",
+          data.student?.student_no,
+          "Student name",
+          data.student?.name,
+        ],
         ["CGPA", data.cgpa, "Earned credits", data.earned_credits],
         [],
-        ["Semester", "Course", "Credits", "Mark", "Grade", "Grade points", "Publication state"],
-        ...data.results.map((r) => [r.semester, r.course, r.credits, r.mark, r.grade, r.points, r.state]),
+        [
+          "Semester",
+          "Course",
+          "Credits",
+          "Mark",
+          "Grade",
+          "Grade points",
+          "Publication state",
+        ],
+        ...data.results.map((r) => [
+          r.semester,
+          r.course,
+          r.credits,
+          r.mark,
+          r.grade,
+          r.points,
+          r.state,
+        ]),
       ];
-      const csv = "\uFEFF" + lines.map((row) => row.map(cell).join(",")).join("\r\n"),
+      const csv =
+          "\uFEFF" + lines.map((row) => row.map(cell).join(",")).join("\r\n"),
         blob = new Blob([csv], { type: "text/csv;charset=utf-8" }),
         url = URL.createObjectURL(blob),
         link = document.createElement("a");
       link.href = url;
-      link.download = "student-transcript-" + (data.student?.student_no || "records") + ".csv";
+      link.download =
+        "student-transcript-" +
+        (data.student?.student_no || "records") +
+        ".csv";
       document.body.append(link);
       link.click();
       link.remove();
@@ -271,13 +297,17 @@ function TranscriptDownload() {
   return (
     <section className="panel transcript-download">
       <h3>Official published results</h3>
-      <p className="muted">Download a CSV grade sheet. Unpublished grades are excluded.</p>
-      <button onClick={download} disabled={busy}>{busy ? "Preparing…" : "Download grade sheet (CSV)"}</button>
+      <p className="muted">
+        Download a CSV grade sheet. Unpublished grades are excluded.
+      </p>
+      <button onClick={download} disabled={busy}>
+        {busy ? "Preparing…" : "Download grade sheet (CSV)"}
+      </button>
       {error && <Status error={error} />}
     </section>
   );
 }
-function GridView({
+export function GridView({
   grid,
   settings,
 }: {
@@ -285,13 +315,27 @@ function GridView({
   settings: Workspace["settings"];
 }) {
   const display = (key: string, value: string | number | null) => {
+    if (key === "audience")
+      return (
+        (
+          {
+            All: "University",
+            Department: "Department",
+            Offering: "Course",
+            Program: "Program",
+            STUDENT: "Students",
+            Semester: "Semester",
+            User: "Personal",
+          } as Record<string, string>
+        )[String(value)] ?? value
+      );
     if (
       typeof value === "string" &&
       /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?$/.test(value)
     ) {
       const timed = value.length > 10;
       const date = new Date(
-        value.replace(" ", "T") + (timed ? "Z" : "T12:00:00Z"),
+        value.replace(" ", "T") + (timed ? "+06:00" : "T12:00:00Z"),
       );
       return new Intl.DateTimeFormat(settings.date_locale, {
         dateStyle: "medium",
@@ -318,7 +362,7 @@ function GridView({
     [sort, setSort] = useState(""),
     [desc, setDesc] = useState(false);
   const field = grid.columns.find((c) =>
-    ["status", "state", "publication", "kind", "role"].includes(c),
+    ["status", "state", "publication", "kind", "role", "audience"].includes(c),
   );
   const items = grid.items.filter(
     (r) =>
@@ -359,7 +403,9 @@ function GridView({
             {[...new Set(grid.items.map((r) => String(r[field] ?? "")))]
               .filter(Boolean)
               .map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {field === "audience" ? display("audience", x) : x}
+                </option>
               ))}
           </select>
         )}
@@ -459,12 +505,9 @@ export default function Operations({
 }) {
   const [tick, setTick] = useState(0),
     [active, setActive] = useState(initialGroup),
-    [success, setSuccess] = useState(""),
-    [q, setQ] = useState(""),
-    [answer, setAnswer] = useState(""),
-    [asking, setAsking] = useState(false);
+    [success, setSuccess] = useState("");
   const semesterId = useSemesterId();
-  const { data, error } = useLoad<Workspace>(
+  const { data, error, retry } = useLoad<Workspace>(
     "/operations?semester=" + encodeURIComponent(semesterId),
     tick,
   );
@@ -473,14 +516,13 @@ export default function Operations({
   }, [active]);
   if (!data)
     return error ? (
-      <Status error={error} />
+      <Status error={error} onRetry={retry} />
     ) : (
       <div className="op-skeleton" role="status" aria-live="polite">
         Loading campus services…
       </div>
     );
-  const group = data.groups[active],
-    standing = group?.tables.find((t) => t.title === "Academic standing")?.items[0];
+  const group = data.groups[active];
   return (
     <>
       <h1>Campus services</h1>
@@ -488,19 +530,31 @@ export default function Operations({
         <div>
           <span>Semester workspace</span>
           <strong>{data.semester.name}</strong>
-          <small>{data.semester.code} · {data.semester.starts_on} — {data.semester.ends_on}</small>
+          <small>
+            {data.semester.code} · {data.semester.starts_on} —{" "}
+            {data.semester.ends_on}
+          </small>
         </div>
         <div className="semester-summary-stats">
-          <span><b>{data.semesterStats.courses}</b> sections</span>
-          <span><b>{data.semesterStats.registrations}</b> registrations</span>
-          {data.role === "STUDENT" && <span><b>{data.settings.currency_code} {Number(data.semesterStats.balance).toLocaleString()}</b> due this semester</span>}
+          <span>
+            <b>{data.semesterStats.courses}</b> sections
+          </span>
+          <span>
+            <b>{data.semesterStats.registrations}</b> registrations
+          </span>
+          {data.role === "STUDENT" && (
+            <span>
+              <b>
+                {data.settings.currency_code}{" "}
+                {Number(data.semesterStats.balance).toLocaleString()}
+              </b>{" "}
+              due this semester
+            </span>
+          )}
         </div>
       </section>
       <div className="op-tabs">
-        {[
-          ...Object.keys(data.groups),
-          ...(data.phase4 ? ["Academic Assistant"] : []),
-        ].map((k) => (
+        {Object.keys(data.groups).map((k) => (
           <button
             aria-pressed={active === k}
             key={k}
@@ -524,61 +578,22 @@ export default function Operations({
               </div>
             ))}
           </div>
-          {group.tables.some((t) => t.title.includes("estimates")) && (
-            <p className="muted">
-              These are transparent rule-based estimates from up to five comparable historical results, not a trained AI model or an official grade. A blank estimate means there are fewer than three usable examples or missing indicators.
-            </p>
-          )}
-          {data.role === "STUDENT" && standing && (
-            <WhatIfGpa
-              current={standing.cgpa == null ? null : Number(standing.cgpa)}
-              attempted={Number(standing.attempted ?? 0)}
-            />
-          )}
         </>
       )}
-      {active === "Academic Assistant" ? (
-        <form
-          className="op-chat"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setAsking(true);
-            try {
-              setAnswer(
-                (await api<string>("/operations/ask", "POST", { question: q, _semester: semesterId }))
-                  .data,
-              );
-            } catch (err) {
-              setAnswer((err as Error).message);
-            } finally {
-              setAsking(false);
-            }
-          }}
-        >
-          <label>
-            Ask about your campus records (answers use only records you are allowed to see)
-            <input
-              value={q}
-              maxLength={400}
-              onChange={(e) => setQ(e.target.value)}
-              required
-              placeholder="What is my next exam?"
-            />
-          </label>
-          <button className="primary" disabled={asking}>
-            {asking ? "Checking…" : "Ask Campus"}
-          </button>
-          <p className="muted">Intent-based lookup of university records. It does not run generated SQL or make academic decisions.</p>
-          <p role="status">{answer}</p>
-        </form>
-      ) : group ? (
+      {group ? (
         <>
           {active === "Finance" && data.role === "STUDENT" && (
-            <p className="semester-help">After paying through your bank or mobile wallet, submit the payment method and transaction reference here. Accounts verifies the request before it appears as paid.</p>
+            <p className="semester-help">
+              After paying through your bank or mobile wallet, submit the
+              payment method and transaction reference here. Accounts verifies
+              the request before it appears as paid.
+            </p>
           )}
-          {active === "Teaching" && data.role === "STUDENT" && <TranscriptDownload />}
+          {active === "Teaching" && data.role === "STUDENT" && (
+            <TranscriptDownload />
+          )}
           {group.forms.map((a) => (
-            <Form
+            <WorkflowForm
               key={a.key + tick}
               action={a}
               saved={() => {

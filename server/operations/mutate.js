@@ -3,6 +3,7 @@ import { fail, hashPassword } from "../security.js";
 import { slots, rows, today, eligible } from "./records.js";
 import { actions, options } from "./forms.js";
 import { isIsoDate, isLocalTime } from "../validation.js";
+import { actionInStudentPortalScope } from "../scope.js";
 export const reject = (msg) => fail(422, "INVALID_INPUT", msg);
 export async function mutate(
   db,
@@ -15,6 +16,12 @@ export async function mutate(
   semesterId = null,
 ) {
   const spec = Object.hasOwn(actions, key) && actions[key];
+  if (spec && !actionInStudentPortalScope(key, spec))
+    fail(
+      404,
+      "OUT_OF_SCOPE",
+      "This workflow is outside the current Student Portal release.",
+    );
   if (
     !d.extra.permissions.some((p) => p.permission_name === key) ||
     !spec ||
@@ -23,11 +30,14 @@ export async function mutate(
     fail(403, "FORBIDDEN", "This action is unavailable for your role.");
   const lists = options(d, studentUsers, u, semesterId),
     b = {};
-  for (const { key: f, type } of spec.fields) {
+  for (const { key: f, type } of spec.fields.filter(
+    (f) => !(key === "notification_preferences" && f.key === "thesis"),
+  )) {
     let value = body?.[f];
     if (type === "optional") {
       value = String(value ?? "").trim();
-      const max = f === "application_url" ? 1200 : f === "cover_note" ? 1000 : 500;
+      const max =
+        f === "application_url" ? 1200 : f === "cover_note" ? 1000 : 500;
       if (value.length > max) reject("Text too long.");
       if (f === "application_url" && value) {
         let link;
@@ -36,7 +46,8 @@ export async function mutate(
         } catch {
           reject("Enter a valid HTTPS application link.");
         }
-        if (link.protocol !== "https:") reject("Enter a valid HTTPS application link.");
+        if (link.protocol !== "https:")
+          reject("Enter a valid HTTPS application link.");
       }
     } else if (Object.hasOwn(lists, type)) {
       const item = lists[type].find((o) => String(o.id) === String(value));
@@ -98,13 +109,8 @@ export async function mutate(
       };
       if (value.length > (limits[f] ?? (type === "long" ? 5000 : 140)))
         reject(f + " is too long.");
-      if (
-        type === "date" &&
-        !isIsoDate(value)
-      )
-        reject("Invalid date.");
-      if (type === "time" && !isLocalTime(value))
-        reject("Enter a valid time.");
+      if (type === "date" && !isIsoDate(value)) reject("Invalid date.");
+      if (type === "time" && !isLocalTime(value)) reject("Enter a valid time.");
       if (type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
         reject("Enter a valid email.");
       if (type === "password" && value.length < 12)
@@ -116,10 +122,24 @@ export async function mutate(
   const reg = d.regs.find((r) => r.id === b.reg);
   const execute = async (sql, ...a) => (await run(sql, ...a))[0];
   const notify = async (recipient, message, category = "academic") => {
-    const column = { academic: "academic", finance: "finance", library: "library", thesis: "thesis", notices: "notices" }[category] ?? "academic";
-    const [preference] = await execute(`SELECT ${column} enabled FROM notification_preferences WHERE user_id=?`, recipient);
+    const column =
+      {
+        academic: "academic",
+        finance: "finance",
+        library: "library",
+        thesis: "thesis",
+        notices: "notices",
+      }[category] ?? "academic";
+    const [preference] = await execute(
+      `SELECT ${column} enabled FROM notification_preferences WHERE user_id=?`,
+      recipient,
+    );
     if (preference?.enabled !== 0)
-      await execute("INSERT INTO notifications(recipient,message) VALUES(?,?)", recipient, message);
+      await execute(
+        "INSERT INTO notifications(recipient,message) VALUES(?,?)",
+        recipient,
+        message,
+      );
   };
   let entity =
     b.reg ??
@@ -152,19 +172,29 @@ export async function mutate(
         r.id !== reg?.id &&
         ["Approved", "Pending"].includes(r.status),
     );
-    const limit =
-      d.extra.rules.find((p) => p.program === section.program)?.credit_limit ??
-      24;
+    const limit = d.extra.rules.find(
+      (p) => p.program === section.program,
+    )?.credit_limit;
+    if (limit == null)
+      reject(
+        "The university must configure this program's registration credit limit before enrollment.",
+      );
     if (
       peers.reduce((n, r) => n + Number(r.credits), Number(section.credits)) >
       Number(limit)
     )
       reject("Program credit limit exceeded.");
     const clash = await execute(
-      "SELECT 1 FROM timetable a JOIN timetable t ON t.slot=a.slot AND t.offering<>a.offering JOIN registrations r ON r.offering=t.offering JOIN offerings o ON o.id=r.offering WHERE a.offering=? AND a.published=1 AND t.published=1 AND r.student=? AND o.term=? AND r.status IN ('Approved','Pending') LIMIT 1",
+      `SELECT 1 FROM timetable a JOIN offerings selected ON selected.id=a.offering
+       JOIN semesters selected_term ON selected_term.id=selected.term JOIN time_slots own_slot ON own_slot.id=a.slot
+       JOIN timetable t ON t.offering<>a.offering AND t.published=1 JOIN time_slots other_slot ON other_slot.id=t.slot
+       JOIN offerings o ON o.id=t.offering JOIN semesters other_term ON other_term.id=o.term
+       JOIN registrations r ON r.offering=o.id
+       WHERE a.offering=? AND a.published=1 AND r.student=? AND r.status IN ('Approved','Pending')
+       AND own_slot.weekday=other_slot.weekday AND own_slot.start_time<other_slot.end_time AND own_slot.end_time>other_slot.start_time
+       AND selected_term.starts_on<=other_term.ends_on AND selected_term.ends_on>=other_term.starts_on LIMIT 1`,
       section.id,
       sid,
-      section.term,
     );
     if (clash.length) reject("This section conflicts with your timetable.");
   }
@@ -744,15 +774,19 @@ export async function mutate(
         (b.status ?? b.note ?? b.label ?? "record updated")
           .toString()
           .slice(0, 130),
-      { Finance: "finance", Library: "library", Thesis: "thesis", Notices: "notices" }[spec.section] ?? "academic",
+      {
+        Finance: "finance",
+        Library: "library",
+        Thesis: "thesis",
+        Notices: "notices",
+      }[spec.section] ?? "academic",
     );
   if (key === "register") {
     const [a] = await execute(
       "SELECT advisor FROM advising WHERE student=?",
       u.id,
     );
-    if (a)
-      await notify(a.advisor, "Registration request awaits your review");
+    if (a) await notify(a.advisor, "Registration request awaits your review");
   }
   const audit = await execute(
     "INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,?,?,?)",

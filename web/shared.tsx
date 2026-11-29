@@ -86,6 +86,7 @@ export async function api<T>(
   return json;
 }
 export function useLoad<T>(path: string, tick = 0) {
+  const [attempt, setAttempt] = useState(0);
   const [state, set] = useState<{ data?: T; error?: string; total: number }>({
     total: 0,
   });
@@ -102,21 +103,46 @@ export function useLoad<T>(path: string, tick = 0) {
     return () => {
       alive = false;
     };
-  }, [path, tick]);
-  return state;
+  }, [path, tick, attempt]);
+  return { ...state, retry: () => setAttempt((value) => value + 1) };
 }
 export function Status({
   error,
   children,
+  onRetry,
 }: {
   error?: string;
   children?: ReactNode;
+  onRetry?: () => void;
 }) {
   return (
-    <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>
-      {error || children || "Loading…"}
-    </p>
+    <div className={error ? "status-message error" : "status-message muted"}>
+      <p role={error ? "alert" : "status"}>{error || children || "Loading…"}</p>
+      {error && onRetry && (
+        <button type="button" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+    </div>
   );
+}
+export async function downloadFile(path: string, filename: string) {
+  const response = await fetch("/api/v1" + path);
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 401) window.dispatchEvent(new Event("signed-out"));
+    throw Error(
+      result.error?.message || "The document could not be downloaded.",
+    );
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename.replace(/[\\/:*?"<>|]/g, "-");
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function Brand() {
   return (

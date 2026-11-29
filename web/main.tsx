@@ -1,5 +1,12 @@
-import {RoleOverview,serviceLinks} from "./ServiceLinks";
+import { RoleOverview, serviceLinks } from "./ServiceLinks";
 import Operations from "./Operations";
+import StudentPortal, {
+  ProfileRequests,
+  StudentDirectory,
+  studentNavigation,
+  VerifyStudentId,
+} from "./StudentPortal";
+import PortalManagement from "./PortalManagement";
 import {
   useState,
   useEffect,
@@ -47,6 +54,7 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [selectedDemo, setSelectedDemo] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -66,27 +74,44 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
     <main className="login">
       <section className="identity">
         <Brand />
-        <div>
+        <div className="login-welcome">
+          <span className="login-eyebrow">UNIVERSITY PORTAL</span>
           <div className="rule" />
           <h1>
             Smart University
             <br />
             ERP
           </h1>
-          <p>Academic records and campus administration</p>
+          <p>Everything for your semester, in one place.</p>
+          <div className="login-feature-list" aria-label="Portal features">
+            <span>Courses & registration</span>
+            <span>Results & attendance</span>
+            <span>Fees & campus services</span>
+          </div>
         </div>
-        <span>University information system</span>
+        <span className="login-footer">A clearer way to stay on track.</span>
       </section>
       <section className="loginform">
         <form onSubmit={submit}>
-          <h2>Sign in</h2>
-          <p className="muted">Enter your university account details.</p>
+          <div className="login-form-heading">
+            <span className="login-form-icon" aria-hidden="true">
+              ↗
+            </span>
+            <div>
+              <h2>Welcome back</h2>
+              <p className="muted">Sign in to continue to your workspace.</p>
+            </div>
+          </div>
           <section className="demo-picker" aria-label="Demo accounts">
             <div className="demo-picker-heading">
-              <strong>Choose a demo role</strong>
-              <span>Click a role to fill the sign-in form.</span>
+              <strong>Quick fill</strong>
+              <span>Choose a demo role to fill in the form.</span>
             </div>
-            <div className="demo-account-list" role="group" aria-label="Demo roles">
+            <div
+              className="demo-account-list"
+              role="group"
+              aria-label="Demo roles"
+            >
               {demoAccounts.map((account) => (
                 <button
                   key={account.role}
@@ -94,6 +119,7 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
                   type="button"
                   aria-label={`Use ${account.label} demo account`}
                   aria-pressed={selectedDemo === account.role}
+                  disabled={busy}
                   onClick={() => {
                     setEmail(account.email);
                     setPassword(DEMO_PASSWORD);
@@ -102,49 +128,83 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
                   }}
                 >
                   <strong>{account.label}</strong>
-                  <span className="demo-account-email">{account.email}</span>
-                  <small>Password: <code>{DEMO_PASSWORD}</code></small>
                 </button>
               ))}
             </div>
-            <p className="demo-password-note">
-              These credentials use the default <code>DEMO_PASSWORD</code>. If
-              you changed it in <code>.env</code>, enter that password instead.
-            </p>
+            {selectedDemo ? (
+              <p className="demo-password-note" role="status">
+                {
+                  demoAccounts.find((account) => account.role === selectedDemo)
+                    ?.label
+                }{" "}
+                selected. Email and demo password filled below.
+              </p>
+            ) : (
+              <p className="demo-password-note">
+                Demo password: <code>{DEMO_PASSWORD}</code>. If you changed{" "}
+                <code>DEMO_PASSWORD</code> in <code>.env</code>, replace it
+                below.
+              </p>
+            )}
           </section>
           <label>
-            Email address
+            University email
             <input
               name="email"
               type="email"
               value={email}
+              disabled={busy}
               onChange={(event) => {
                 setEmail(event.target.value);
                 setSelectedDemo("");
+                error("");
               }}
               autoComplete="username"
               required
               placeholder="name@university.edu"
             />
           </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setSelectedDemo("");
-              }}
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          {err && <Status error={err} />}
-          <button className="primary" disabled={busy}>
+          <div className="login-password-field">
+            <label htmlFor="login-password">Password</label>
+            <span className="password-entry">
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                disabled={busy}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setSelectedDemo("");
+                  error("");
+                }}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                className="password-toggle"
+                type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                disabled={busy}
+                onClick={() => setShowPassword((value) => !value)}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </span>
+          </div>
+          {err && (
+            <div className="login-error">
+              <Status error={err} />
+            </div>
+          )}
+          <button className="primary login-submit" disabled={busy}>
             {busy ? "Signing in…" : "Sign in →"}
           </button>
+          <p className="login-secure-note">
+            <span aria-hidden="true">●</span> Your sign-in is protected by your
+            university account.
+          </p>
         </form>
       </section>
     </main>
@@ -242,15 +302,26 @@ function CommandPalette({ items }: { items: [string, string][] }) {
         {!results.length && (
           <p className="command-empty">No pages match “{query}”.</p>
         )}
-        <p className="command-hint">Use the search box to filter your role’s workspace.</p>
+        <p className="command-hint">
+          Use the search box to filter your role’s workspace.
+        </p>
       </dialog>
     </>
   );
 }
-type SemesterOption = { id: number; code: string; name: string; starts_on: string; ends_on: string };
+type SemesterOption = {
+  id: number;
+  code: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+};
 function SemesterPicker() {
   const semesterId = useSemesterId();
-  const { data } = useLoad<{ semesters: SemesterOption[]; current: number | null }>("/operations/semesters");
+  const { data } = useLoad<{
+    semesters: SemesterOption[];
+    current: number | null;
+  }>("/operations/semesters");
   useEffect(() => {
     if (!data?.semesters.length) return;
     const selected = data.semesters.some((s) => String(s.id) === semesterId)
@@ -263,9 +334,15 @@ function SemesterPicker() {
   return (
     <label className="semester-picker">
       <span>Semester</span>
-      <select aria-label="Choose semester" value={selected} onChange={(event) => setSemesterId(event.target.value)}>
+      <select
+        aria-label="Choose semester"
+        value={selected}
+        onChange={(event) => setSemesterId(event.target.value)}
+      >
         {data.semesters.map((semester) => (
-          <option key={semester.id} value={semester.id}>{semester.name} · {semester.code}</option>
+          <option key={semester.id} value={semester.id}>
+            {semester.name} · {semester.code}
+          </option>
         ))}
       </select>
     </label>
@@ -275,8 +352,8 @@ function Profile() {
   const [tick, setTick] = useState(0),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
-    { data, error } = useLoad<Row>("/profile", tick);
-  if (!data) return <Status error={error} />;
+    { data, error, retry } = useLoad<Row>("/profile", tick);
+  if (!data) return <Status error={error} onRetry={retry} />;
   const fields: Record<string, string> = {
     name: "Full name",
     email: "Email",
@@ -293,12 +370,9 @@ function Profile() {
       values = new FormData(form),
       body: Record<string, unknown> = Object.fromEntries(
         [
-          "date_of_birth",
           "phone",
           "present_address",
           "permanent_address",
-          "guardian_name",
-          "guardian_phone",
           "emergency_name",
           "emergency_phone",
         ].map((key) => [key, String(values.get(key) ?? "")]),
@@ -326,7 +400,9 @@ function Profile() {
       setMessage("Profile saved.");
       setTick((n) => n + 1);
       form.querySelector<HTMLInputElement>('input[name="photo"]')!.value = "";
-      const removePhoto = form.querySelector<HTMLInputElement>('input[name="remove_photo"]');
+      const removePhoto = form.querySelector<HTMLInputElement>(
+        'input[name="remove_photo"]',
+      );
       if (removePhoto) removePhoto.checked = false;
     } catch (e) {
       setMessage((e as Error).message);
@@ -342,32 +418,86 @@ function Profile() {
           <form onSubmit={save}>
             <h2>Personal information</h2>
             {data.has_photo ? (
-              <img className="profile-photo" src="/api/v1/profile/photo" alt="Your profile" />
+              <img
+                className="profile-photo"
+                src="/api/v1/profile/photo"
+                alt="Your profile"
+              />
             ) : (
               <p className="muted">No profile photo uploaded.</p>
             )}
             <label>
               Profile photo (JPG, PNG or WebP · up to 1 MiB)
-              <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" />
+              <input
+                type="file"
+                name="photo"
+                accept="image/jpeg,image/png,image/webp"
+              />
             </label>
-            {data.has_photo && (
+            {!!data.has_photo && (
               <label className="inline-choice">
-                <input type="checkbox" name="remove_photo" /> Remove current photo
+                <input type="checkbox" name="remove_photo" /> Remove current
+                photo
               </label>
             )}
             <div className="profile-fields">
-              <label>Date of birth<input name="date_of_birth" type="date" defaultValue={String(data.date_of_birth ?? "")} /></label>
-              <label>Phone<input name="phone" type="tel" maxLength={32} defaultValue={String(data.phone ?? "")} /></label>
-              <label>Present address<input name="present_address" maxLength={250} defaultValue={String(data.present_address ?? "")} /></label>
-              <label>Permanent address<input name="permanent_address" maxLength={250} defaultValue={String(data.permanent_address ?? "")} /></label>
-              <label>Guardian name<input name="guardian_name" maxLength={100} defaultValue={String(data.guardian_name ?? "")} /></label>
-              <label>Guardian phone<input name="guardian_phone" type="tel" maxLength={32} defaultValue={String(data.guardian_phone ?? "")} /></label>
-              <label>Emergency contact<input name="emergency_name" maxLength={100} defaultValue={String(data.emergency_name ?? "")} /></label>
-              <label>Emergency phone<input name="emergency_phone" type="tel" maxLength={32} defaultValue={String(data.emergency_phone ?? "")} /></label>
+              <label>
+                Phone
+                <input
+                  name="phone"
+                  type="tel"
+                  maxLength={32}
+                  defaultValue={String(data.phone ?? "")}
+                />
+              </label>
+              <label>
+                Present address
+                <input
+                  name="present_address"
+                  maxLength={250}
+                  defaultValue={String(data.present_address ?? "")}
+                />
+              </label>
+              <label>
+                Permanent address
+                <input
+                  name="permanent_address"
+                  maxLength={250}
+                  defaultValue={String(data.permanent_address ?? "")}
+                />
+              </label>
+              <label>
+                Emergency contact
+                <input
+                  name="emergency_name"
+                  maxLength={100}
+                  defaultValue={String(data.emergency_name ?? "")}
+                />
+              </label>
+              <label>
+                Emergency phone
+                <input
+                  name="emergency_phone"
+                  type="tel"
+                  maxLength={32}
+                  defaultValue={String(data.emergency_phone ?? "")}
+                />
+              </label>
             </div>
-            {message && <Status error={message !== "Profile saved." ? message : undefined}>{message}</Status>}
-            <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
-            <p className="muted">Your name, email, student number, program, batch and academic status are managed by university staff.</p>
+            {message && (
+              <Status
+                error={message !== "Profile saved." ? message : undefined}
+              >
+                {message}
+              </Status>
+            )}
+            <button className="primary" disabled={busy}>
+              {busy ? "Saving…" : "Save profile"}
+            </button>
+            <p className="muted">
+              Your name, email, student number, program, batch and academic
+              status are managed by university staff.
+            </p>
           </form>
         )}
         <h2>University account</h2>
@@ -380,10 +510,35 @@ function Profile() {
                 <dd>{k === "role" ? roleName(String(data[k])) : data[k]}</dd>
               </div>
             ))}
-          {data.role === "STUDENT" && data.admission_session && <div><dt>Admission session</dt><dd>{data.admission_session}</dd></div>}
-          {data.role === "STUDENT" && data.advisor_name && <div><dt>Academic advisor</dt><dd>{data.advisor_name}</dd></div>}
+          {data.role === "STUDENT" && data.admission_session && (
+            <div>
+              <dt>Admission session</dt>
+              <dd>{data.admission_session}</dd>
+            </div>
+          )}
+          {data.role === "STUDENT" && data.advisor_name && (
+            <div>
+              <dt>Academic advisor</dt>
+              <dd>{data.advisor_name}</dd>
+            </div>
+          )}
+          {data.role === "STUDENT" &&
+            ["date_of_birth", "guardian_name", "guardian_phone"].map((key) => (
+              <div key={key}>
+                <dt>
+                  {key === "date_of_birth"
+                    ? "Date of birth"
+                    : key === "guardian_name"
+                      ? "Guardian name"
+                      : "Guardian phone"}{" "}
+                  · approval required
+                </dt>
+                <dd>{data[key] || "Not recorded"}</dd>
+              </div>
+            ))}
         </dl>
       </section>
+      {data.role === "STUDENT" && <ProfileRequests />}
     </>
   );
 }
@@ -450,15 +605,17 @@ type Overview = {
 };
 function Dashboard({ user }: { user: User }) {
   const semesterId = useSemesterId();
-  const { data, error } = useLoad<Overview>(
+  const { data, error, retry } = useLoad<Overview>(
     "/overview?semester=" + encodeURIComponent(semesterId),
   );
   return (
     <>
-      <h1>Workspace overview</h1>
+      <h1>{user.role === "STUDENT" ? "Dashboard" : "Workspace overview"}</h1>
       <section className="banner">
         <span>{roleName(user.role)} workspace</span>
-        <a href="#/services" style={{color:"inherit"}}>Open campus services →</a>
+        <a href="#/services" style={{ color: "inherit" }}>
+          Open campus services →
+        </a>
         <h2>Welcome, {user.name.split(" ")[0]}.</h2>
         {data && (
           <p>
@@ -472,9 +629,9 @@ function Dashboard({ user }: { user: User }) {
           </p>
         )}
       </section>
-      <RoleOverview user={user}/>
+      <RoleOverview user={user} />
       {!data ? (
-        <Status error={error} />
+        <Status error={error} onRetry={retry} />
       ) : (
         <>
           {data.counts && (
@@ -538,21 +695,44 @@ function App() {
     function navigate() {
       setPath(location.hash.slice(2) || "overview");
       toggle(false);
+      requestAnimationFrame(() => {
+        const heading = document.querySelector<HTMLElement>("article h1");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({ preventScroll: true });
+        }
+      });
     }
     window.addEventListener("hashchange", navigate);
     window.addEventListener("signed-out", reset);
-    api<User>("/auth/me")
-      .then((r) => setUser(r.data))
-      .catch((e) => {
-        if (!/Please sign in|session has ended/.test(e.message))
-          error(e.message);
-      })
-      .finally(() => setLoading(false));
+    const publicVerification = location.hash.includes("verify-student-id?");
+    if (publicVerification) setLoading(false);
+    else
+      api<User>("/auth/me")
+        .then((r) => setUser(r.data))
+        .catch((e) => {
+          if (!/Please sign in|session has ended/.test(e.message))
+            error(e.message);
+        })
+        .finally(() => setLoading(false));
     return () => {
       window.removeEventListener("hashchange", navigate);
       window.removeEventListener("signed-out", reset);
     };
   }, []);
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") toggle(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
+  if (
+    location.hash.startsWith("#verify-student-id?") ||
+    location.hash.startsWith("#/verify-student-id?")
+  )
+    return <VerifyStudentId />;
   if (loading) return <Status>Opening workspace…</Status>;
   if (!user)
     return (
@@ -567,20 +747,51 @@ function App() {
         />
       </>
     );
-  const nav: Record<string, string> = {
-    overview: "Overview",
-    services: "Campus services",
-    ...(user.role === "ADMIN"
-      ? Object.fromEntries(Object.entries(models).map(([k, v]) => [k, v.title]))
-      : {}),
-    ...serviceLinks(user.role),
-    profile: "My profile",
-    security: "Account security",
-  };
+  const nav: Record<string, string> =
+    user.role === "STUDENT"
+      ? { ...studentNavigation, services: "All student services" }
+      : {
+          overview: "Overview",
+          services: "Campus services",
+          ...(user.role === "ADMIN"
+            ? Object.fromEntries(
+                Object.entries(models).map(([k, v]) => [k, v.title]),
+              )
+            : {}),
+          ...serviceLinks(user.role),
+          ...(["ADMIN", "ADVISOR", "TEACHER"].includes(user.role)
+            ? { "portal-management": "Student portal management" }
+            : {}),
+          profile: "My profile",
+          security: "Account security",
+        };
   return (
     <div className="shell">
-      <aside className={open ? "open" : ""}>
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
+      {open && (
+        <button
+          className="navigation-backdrop"
+          aria-label="Close navigation"
+          onClick={() => toggle(false)}
+        />
+      )}
+      <aside id="workspace-sidebar" className={open ? "open" : ""}>
         <Brand />
+        <button
+          className="mobile close-navigation"
+          onClick={() => toggle(false)}
+        >
+          Close menu
+        </button>
         <nav aria-label="Workspace navigation">
           {Object.entries(nav).map(([k, v]) => (
             <a
@@ -599,6 +810,7 @@ function App() {
           <button
             className="mobile"
             aria-expanded={open}
+            aria-controls="workspace-sidebar"
             onClick={() => toggle(!open)}
           >
             Menu
@@ -624,7 +836,7 @@ function App() {
             </button>
           </div>
         </div>
-        <article>
+        <article id="main-content" tabIndex={-1}>
           {err && <Status error={err} />}{" "}
           {!Object.hasOwn(nav, path) ? (
             <>
@@ -633,8 +845,17 @@ function App() {
             </>
           ) : path === "overview" ? (
             <Dashboard user={user} />
-          ) : (path === "services"||path.startsWith("services/")) ? (
-            <Operations key={path} initialGroup={path.split("/")[1]??"Analytics"} />
+          ) : user.role === "STUDENT" && path === "services" ? (
+            <StudentDirectory />
+          ) : user.role === "STUDENT" && path.startsWith("student/") ? (
+            <StudentPortal key={path} moduleKey={path.split("/")[1]} />
+          ) : path === "portal-management" ? (
+            <PortalManagement user={user} />
+          ) : path === "services" || path.startsWith("services/") ? (
+            <Operations
+              key={path}
+              initialGroup={path.split("/")[1] ?? "Analytics"}
+            />
           ) : path === "profile" ? (
             <Profile />
           ) : path === "security" ? (

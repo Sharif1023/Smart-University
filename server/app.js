@@ -1,4 +1,4 @@
-import {personal} from "./personal.js";
+import { personal } from "./personal.js";
 import { operations } from "./operations/workspace.js";
 import express from "express";
 import helmet from "helmet";
@@ -9,7 +9,9 @@ import { existsSync } from "node:fs";
 import { pool, transaction } from "./db.js";
 import { digest, fail, hashPassword, verifyPassword } from "./security.js";
 import { catalogRouter } from "./catalog.js";
-import { isIsoDate, isSupportedProfileImage } from "./validation.js";
+import { isSupportedProfileImage } from "./validation.js";
+import { studentPortal } from "./student-portal.js";
+import { studentServices, publicStudentIdentity } from "./student-services.js";
 const sessionCookie = "campus_session";
 const cookieOptions = {
   httpOnly: true,
@@ -80,6 +82,10 @@ api.post(
         "INSERT INTO sessions VALUES (?,?,CURRENT_TIMESTAMP + INTERVAL 8 HOUR)",
         [digest(token), row.id],
       );
+      await db.execute(
+        "INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,'LOGIN','users',?)",
+        [row.id, row.id],
+      );
       return {
         token,
         user: { id: row.id, name: row.name, email: row.email, role: row.role },
@@ -90,6 +96,7 @@ api.post(
       .json({ data: user });
   },
 );
+api.use(publicStudentIdentity);
 api.use(async (req, res, next) => {
   const token = (req.headers.cookie || "")
     .split(";")
@@ -109,9 +116,15 @@ api.use(async (req, res, next) => {
 });
 api.get("/auth/me", (req, res) => res.json({ data: req.user }));
 api.post("/auth/logout", async (req, res) => {
-  await pool.execute("DELETE FROM sessions WHERE token_hash=?", [
-    req.sessionHash,
-  ]);
+  await transaction(async (db) => {
+    await db.execute("DELETE FROM sessions WHERE token_hash=?", [
+      req.sessionHash,
+    ]);
+    await db.execute(
+      "INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,'LOGOUT','users',?)",
+      [req.user.id, req.user.id],
+    );
+  });
   res
     .clearCookie(sessionCookie, cookieOptions)
     .json({ data: { signedOut: true } });
@@ -153,12 +166,13 @@ api.post("/auth/password", async (req, res) => {
     .json({ data: { signedOut: true } });
 });
 api.get("/profile", async (req, res) => {
-  const [[student]] = req.user.role === "STUDENT"
-    ? await pool.execute(
-        "SELECT s.student_no,s.batch,s.status,p.name AS program,d.name AS department,term.name AS admission_session,advisor.advisor,staff.name AS advisor_name,sp.date_of_birth,sp.phone,sp.present_address,sp.permanent_address,sp.guardian_name,sp.guardian_phone,sp.emergency_name,sp.emergency_phone,(sp.photo_data IS NOT NULL) has_photo FROM students s JOIN programs p ON p.id=s.program_id JOIN departments d ON d.id=p.department_id LEFT JOIN student_details sd ON sd.student=s.user_id LEFT JOIN semesters term ON term.id=sd.admission LEFT JOIN advising advisor ON advisor.student=s.user_id LEFT JOIN users staff ON staff.id=advisor.advisor LEFT JOIN student_profiles sp ON sp.student=s.user_id WHERE s.user_id=?",
-        [req.user.id],
-      )
-    : [[]];
+  const [[student]] =
+    req.user.role === "STUDENT"
+      ? await pool.execute(
+          "SELECT s.student_no,s.batch,s.status,p.name AS program,d.name AS department,term.name AS admission_session,advisor.advisor,staff.name AS advisor_name,sp.date_of_birth,sp.phone,sp.present_address,sp.permanent_address,sp.guardian_name,sp.guardian_phone,sp.emergency_name,sp.emergency_phone,(sp.photo_data IS NOT NULL) has_photo FROM students s JOIN programs p ON p.id=s.program_id JOIN departments d ON d.id=p.department_id LEFT JOIN student_details sd ON sd.student=s.user_id LEFT JOIN semesters term ON term.id=sd.admission LEFT JOIN advising advisor ON advisor.student=s.user_id LEFT JOIN users staff ON staff.id=advisor.advisor LEFT JOIN student_profiles sp ON sp.student=s.user_id WHERE s.user_id=?",
+          [req.user.id],
+        )
+      : [[]];
   res.json({ data: { ...req.user, ...(student ?? {}) } });
 });
 api.get("/profile/photo", async (req, res) => {
@@ -175,57 +189,94 @@ api.get("/profile/photo", async (req, res) => {
 api.put("/profile", async (req, res) => {
   if (req.user.role !== "STUDENT")
     fail(403, "FORBIDDEN", "Only students can edit these profile fields.");
-  const body = req.body ?? {},
-    field = (key, limit) => {
-      const value = body[key];
-      if (typeof value !== "string")
-        fail(422, "INVALID_INPUT", "Check your contact and address fields.");
-      const text = value.trim();
-      if (text.length > limit)
-        fail(422, "INVALID_INPUT", key.replaceAll("_", " ") + " is too long.");
-      return text || null;
-    },
-    date = body.date_of_birth == null || body.date_of_birth === ""
-      ? null
-      : String(body.date_of_birth);
-  if (date && (!isIsoDate(date) || date > new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10)))
-    fail(422, "INVALID_INPUT", "Enter a valid date of birth.");
+  const body = req.body ?? {};
+  const editable = [
+    "phone",
+    "present_address",
+    "permanent_address",
+    "emergency_name",
+    "emergency_phone",
+    "photo",
+    "remove_photo",
+  ];
+  if (Object.keys(body).some((key) => !editable.includes(key)))
+    fail(
+      422,
+      "REQUEST_REQUIRED",
+      "Date of birth and guardian details require a profile update request. Institutional identity is maintained by the university.",
+    );
+  const field = (key, limit) => {
+    const value = body[key];
+    if (typeof value !== "string")
+      fail(422, "INVALID_INPUT", "Check your contact and address fields.");
+    const text = value.trim();
+    if (text.length > limit)
+      fail(422, "INVALID_INPUT", key.replaceAll("_", " ") + " is too long.");
+    return text || null;
+  };
   const values = {
     phone: field("phone", 32),
     present_address: field("present_address", 250),
     permanent_address: field("permanent_address", 250),
-    guardian_name: field("guardian_name", 100),
-    guardian_phone: field("guardian_phone", 32),
     emergency_name: field("emergency_name", 100),
     emergency_phone: field("emergency_phone", 32),
   };
-  for (const key of ["phone", "guardian_phone", "emergency_phone"])
+  for (const key of ["phone", "emergency_phone"])
     if (values[key] && !/^[+\d() .-]{7,32}$/.test(values[key]))
       fail(422, "INVALID_INPUT", "Enter a valid phone number.");
   const upload = body.photo;
   let photoBytes = null;
   if (upload !== undefined) {
-    if (!upload || typeof upload.data !== "string" || upload.data.length > 1400000 || !/^[A-Za-z0-9+/]+=*$/.test(upload.data))
+    if (
+      !upload ||
+      typeof upload.data !== "string" ||
+      upload.data.length > 1400000 ||
+      !/^[A-Za-z0-9+/]+=*$/.test(upload.data)
+    )
       fail(422, "INVALID_INPUT", "Choose a supported image up to 1 MiB.");
     photoBytes = Buffer.from(upload.data, "base64");
     const mime = upload.mime,
       valid = isSupportedProfileImage(mime, photoBytes);
-    if (!valid) fail(422, "INVALID_INPUT", "Use a valid JPG, PNG or WebP image up to 1 MiB.");
+    if (!valid)
+      fail(
+        422,
+        "INVALID_INPUT",
+        "Use a valid JPG, PNG or WebP image up to 1 MiB.",
+      );
   }
   if (body.remove_photo !== undefined && typeof body.remove_photo !== "boolean")
     fail(422, "INVALID_INPUT", "Invalid photo update.");
   await transaction(async (db) => {
-    const [[exists]] = await db.execute("SELECT user_id FROM students WHERE user_id=? FOR UPDATE", [req.user.id]);
+    const [[exists]] = await db.execute(
+      "SELECT user_id FROM students WHERE user_id=? FOR UPDATE",
+      [req.user.id],
+    );
     if (!exists) fail(404, "NOT_FOUND", "Student profile unavailable.");
     await db.execute(
-      "INSERT INTO student_profiles(student,date_of_birth,phone,present_address,permanent_address,guardian_name,guardian_phone,emergency_name,emergency_phone) VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE date_of_birth=VALUES(date_of_birth),phone=VALUES(phone),present_address=VALUES(present_address),permanent_address=VALUES(permanent_address),guardian_name=VALUES(guardian_name),guardian_phone=VALUES(guardian_phone),emergency_name=VALUES(emergency_name),emergency_phone=VALUES(emergency_phone)",
-      [req.user.id, date, values.phone, values.present_address, values.permanent_address, values.guardian_name, values.guardian_phone, values.emergency_name, values.emergency_phone],
+      "INSERT INTO student_profiles(student,phone,present_address,permanent_address,emergency_name,emergency_phone) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE phone=VALUES(phone),present_address=VALUES(present_address),permanent_address=VALUES(permanent_address),emergency_name=VALUES(emergency_name),emergency_phone=VALUES(emergency_phone)",
+      [
+        req.user.id,
+        values.phone,
+        values.present_address,
+        values.permanent_address,
+        values.emergency_name,
+        values.emergency_phone,
+      ],
     );
     if (photoBytes)
-      await db.execute("UPDATE student_profiles SET photo_mime=?,photo_data=? WHERE student=?", [upload.mime, photoBytes, req.user.id]);
+      await db.execute(
+        "UPDATE student_profiles SET photo_mime=?,photo_data=? WHERE student=?",
+        [upload.mime, photoBytes, req.user.id],
+      );
     else if (body.remove_photo)
-      await db.execute("UPDATE student_profiles SET photo_mime=NULL,photo_data=NULL WHERE student=?", [req.user.id]);
-    await db.execute("INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,'STUDENT_PROFILE_UPDATE','student_profiles',?)", [req.user.id, req.user.id]);
+      await db.execute(
+        "UPDATE student_profiles SET photo_mime=NULL,photo_data=NULL WHERE student=?",
+        [req.user.id],
+      );
+    await db.execute(
+      "INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,'STUDENT_PROFILE_UPDATE','student_profiles',?)",
+      [req.user.id, req.user.id],
+    );
   });
   res.json({ data: { updated: true } });
 });
@@ -239,12 +290,13 @@ api.get("/overview", async (req, res) => {
       terms.find((t) => t.active) ??
       terms[0],
     requested = Number(req.query.semester),
-    term = (Number.isInteger(requested) && terms.find((t) => t.id === requested)) || current;
+    term =
+      (Number.isInteger(requested) && terms.find((t) => t.id === requested)) ||
+      current;
   const termInfo = term
     ? { name: term.name, starts_on: term.starts_on, ends_on: term.ends_on }
     : null;
-  if (req.user.role !== "ADMIN")
-    return res.json({ data: { term: termInfo } });
+  if (req.user.role !== "ADMIN") return res.json({ data: { term: termInfo } });
   const [[counts]] = await pool.query(
     "SELECT (SELECT COUNT(*) FROM departments WHERE active=1) AS departments,(SELECT COUNT(*) FROM programs WHERE active=1) AS programs,(SELECT COUNT(*) FROM courses WHERE active=1) AS courses",
   );
@@ -254,6 +306,8 @@ api.get("/overview", async (req, res) => {
   res.json({ data: { term: termInfo, counts, activity } });
 });
 api.use(personal);
+api.use("/student-portal", studentPortal);
+api.use("/student-services", studentServices);
 api.use("/operations", operations);
 api.use("/catalog", catalogRouter());
 app.use("/api", (req, res) => fail(404, "NOT_FOUND", "Endpoint not found."));
@@ -265,11 +319,12 @@ if (existsSync(dist + "index.html")) {
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   const duplicate = error.code === "ER_DUP_ENTRY";
-  const relatedRecord = ["ER_NO_REFERENCED_ROW_2", "ER_ROW_IS_REFERENCED_2"].includes(error.code);
+  const relatedRecord = [
+    "ER_NO_REFERENCED_ROW_2",
+    "ER_ROW_IS_REFERENCED_2",
+  ].includes(error.code);
   const conflict = duplicate || relatedRecord || error.status === 409;
-  const status = conflict
-    ? 409
-    : error.status || 500;
+  const status = conflict ? 409 : error.status || 500;
   if (status >= 500) {
     const diagnostic = {
       requestId: req.requestId,
@@ -283,33 +338,33 @@ app.use((error, req, res, next) => {
     }
     console.error("API request failed:", diagnostic);
   }
-  res
-    .status(status)
-    .json({
-      error: {
-        code:
-          status === 409
-            ? duplicate
-              ? "DUPLICATE"
-              : relatedRecord
-                ? "RELATED_RECORD"
-                : "CONFLICT"
-            : status >= 500
-              ? "INTERNAL_ERROR"
-              : error.code || "INVALID_REQUEST",
-        message:
-          status === 409
-            ? duplicate
-              ? "This code is already in use."
-              : relatedRecord
-                ? "A related record prevents this change."
+  res.status(status).json({
+    error: {
+      code:
+        status === 409
+          ? duplicate
+            ? "DUPLICATE"
+            : relatedRecord
+              ? "RELATED_RECORD"
+              : error.code || "CONFLICT"
+          : status >= 500
+            ? "INTERNAL_ERROR"
+            : error.code || "INVALID_REQUEST",
+      message:
+        status === 409
+          ? duplicate
+            ? "This code is already in use."
+            : relatedRecord
+              ? "A related record prevents this change."
+              : error.status === 409
+                ? error.message
                 : "The request conflicts with the current record."
-            : status >= 500
-              ? "The server could not complete this request."
-              : error.message,
-        details: error.details??[],
-        requestId: req.requestId,
-      },
-    });
+          : status >= 500
+            ? "The server could not complete this request."
+            : error.message,
+      details: error.details ?? [],
+      requestId: req.requestId,
+    },
+  });
 });
 export default app;

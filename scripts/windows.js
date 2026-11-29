@@ -133,7 +133,6 @@ async function provisionLocalDatabase() {
       "DB_USER=" + setup.user,
       "DB_PASSWORD=" + setup.password,
       demoPasswordSetting,
-      "ENABLE_PHASE4=true",
     ];
     writeFileSync(".env", lines.join("\n") + "\n", { mode: 0o600 });
     unlinkSync(".local-setup.json");
@@ -192,7 +191,7 @@ async function main() {
 
   run("node_modules/typescript/bin/tsc", ["--noEmit"]);
   run("node_modules/vite/bin/vite.js", ["build"]);
-  run("db/setup.js");
+  run("db/setup.js", ["--local-start"]);
 
   console.log("Open " + url + " · Keep this window open. Press Ctrl+C to stop.");
   const server = spawn(process.execPath, ["server/index.js"], {
