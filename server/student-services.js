@@ -7,6 +7,8 @@ import QRCode from "qrcode";
 import { pool, transaction } from "./db.js";
 import { digest, fail } from "./security.js";
 import { performance } from "./operations/records.js";
+import { writeBlob, readBlob } from "./blob.js";
+import { visibleSemesters, selectSemester } from "./semesters.js";
 
 export const studentServices = Router();
 export const publicStudentIdentity = Router();
@@ -39,6 +41,27 @@ const identityQuery =
   "SELECT s.user_id,s.student_no,s.status,u.active,u.name,p.name program FROM students s JOIN users u ON u.id=s.user_id JOIN programs p ON p.id=s.program_id WHERE s.user_id=?";
 const policy = async (db) =>
   (await rows(db, "SELECT * FROM student_service_policy WHERE id=1"))[0];
+
+async function academicRecords(db,user,requestedSemester) {
+  const [identity] = await rows(db,"SELECT s.user_id,s.student_no,s.status,s.batch,u.name,p.name program,p.credits required_credits,d.name department,staff.name advisor,admission.name admission_session FROM students s JOIN users u ON u.id=s.user_id JOIN programs p ON p.id=s.program_id JOIN departments d ON d.id=p.department_id LEFT JOIN advising a ON a.student=s.user_id LEFT JOIN users staff ON staff.id=a.advisor LEFT JOIN student_details details ON details.student=s.user_id LEFT JOIN semesters admission ON admission.id=details.admission WHERE s.user_id=?",[user.id]);
+  if (!identity) fail(404,"NOT_FOUND","Student record unavailable.");
+  const semesters=await visibleSemesters(db,user);
+  const chosen=requestedSemester == null || requestedSemester === "" ? null : positive(requestedSemester,"semester");
+  if (chosen!==null && !semesters.some((term) => term.id===chosen)) fail(404,"NOT_FOUND","That semester is unavailable for your study plan.");
+  const semester=selectSemester(semesters,chosen ?? undefined) ?? null;
+  const grades=await rows(db,"SELECT r.id registration_id,r.offering,o.course course_id,o.course,c.code,c.name title,c.credits,o.term semester_id,t.name semester,t.starts_on semester_starts_on,plan.semester_number,o.section,teacher.name teacher,COALESCE(detail.attempt_type,'Regular') attempt_type,g.mark,g.letter,g.points grade_points,g.state result_state,result.assessment,result.exam,COALESCE(mp.coursework_weight,40) coursework_weight,1 published FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term JOIN users teacher ON teacher.id=o.teacher JOIN students student ON student.user_id=r.student LEFT JOIN study_plan_semesters plan ON plan.program=student.program_id AND plan.batch=student.batch AND plan.term=o.term LEFT JOIN registration_details detail ON detail.reg=r.id LEFT JOIN marking_policy mp ON mp.offering=o.id JOIN results result ON result.reg=r.id AND result.published=1 JOIN grade_publications g ON g.reg=r.id AND g.state IN ('Published','Locked') WHERE r.student=? AND r.status='Approved' ORDER BY t.starts_on,c.code,r.id",[user.id]);
+  const marks=await rows(db,"SELECT m.reg,a.id,a.title,a.category,a.maximum,a.weight,m.mark FROM assessment_marks m JOIN assessments a ON a.id=m.assessment_id JOIN registrations r ON r.id=m.reg AND r.offering=a.offering JOIN results result ON result.reg=r.id AND result.published=1 JOIN grade_publications g ON g.reg=r.id AND g.state IN ('Published','Locked') WHERE r.student=? AND r.status='Approved' ORDER BY a.id",[user.id]);
+  const results=grades.map((grade) => ({...grade,status:Number(grade.grade_points)>0 ? "Passed" : "Failed",assessments:marks.filter((mark) => mark.reg===grade.registration_id).map(({reg,...mark}) => ({...mark,weighted_mark:Number(mark.maximum)>0 ? Math.round(Number(mark.mark)/Number(mark.maximum)*Number(mark.weight)*100)/100 : null}))}));
+  const semesterResults=results.filter((grade) => grade.semester_id===semester?.id),summary=performance(semesterResults);
+  const cumulative=performance(results.filter((grade) => !semester || grade.semester_starts_on<=semester.starts_on));
+  return {institution_name:(await policy(db))?.institution_name ?? "Smart University",identity,semester,semesters,results,semester_results:semesterResults,semester_summary:{gpa:summary.cgpa,attempted:summary.attempted,earned:summary.earned,courses:semesterResults.length,passed:semesterResults.filter((grade) => grade.status==="Passed").length,failed:semesterResults.filter((grade) => grade.status==="Failed").length},cumulative:{cgpa:cumulative.cgpa,attempted:cumulative.attempted,earned:cumulative.earned,remaining:Math.max(0,Number(identity.required_credits)-cumulative.earned)},grading_scale:await rows(db,"SELECT minimum,letter,points FROM grade_bands WHERE program=(SELECT program_id FROM students WHERE user_id=?) ORDER BY minimum DESC",[user.id]),generated_at:new Date().toISOString()};
+}
+
+studentServices.get("/academic-records",async (req,res) => {
+  requireRole(req,"STUDENT");
+  const data=await transaction((db) => academicRecords(db,req.user,req.query.semester));
+  res.json({data});
+});
 
 studentServices.get("/routine-options", async (req, res) => {
   requireRole(req, "ADMIN");
@@ -436,7 +459,7 @@ studentServices.get("/materials", async (req, res) => {
     : null;
   const data = await rows(
     pool,
-    `SELECT m.id,m.offering,m.title,m.url,c.code,p.kind,p.filename,p.created_at,(p.material IS NOT NULL) has_file FROM materials m JOIN offerings o ON o.id=m.offering JOIN courses c ON c.id=o.course LEFT JOIN protected_material_files p ON p.material=m.id WHERE ${scope}${semester ? " AND o.term=?" : ""} ORDER BY p.created_at DESC,m.id DESC`,
+    `SELECT m.id,m.offering,m.title,m.url,c.code,c.name course_name,c.credits,o.section,o.term term_id,t.name semester,(SELECT plan.semester_number FROM study_plan_semesters plan WHERE plan.program=o.program AND plan.batch=o.batch AND plan.term=o.term) semester_number,teacher.name teacher,p.kind,p.filename,p.created_at,(p.material IS NOT NULL) has_file FROM materials m JOIN offerings o ON o.id=m.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term JOIN users teacher ON teacher.id=o.teacher LEFT JOIN protected_material_files p ON p.material=m.id WHERE ${scope}${semester ? " AND o.term=?" : ""} ORDER BY p.created_at DESC,m.id DESC`,
     semester ? [...args, semester] : args,
   );
   res.json({ data });
@@ -480,8 +503,9 @@ studentServices.post("/materials", async (req, res) => {
     );
     await db.execute(
       "INSERT INTO protected_material_files(material,kind,filename,document,uploaded_by) VALUES(?,?,?,?,?)",
-      [created.insertId, b.kind, randomUUID() + ".pdf", bytes, req.user.id],
+      [created.insertId, b.kind, randomUUID() + ".pdf", Buffer.alloc(0), req.user.id],
     );
+    await writeBlob(db, { table: "protected_material_files", column: "document", key: "material", id: created.insertId, data: bytes });
     await audit(
       db,
       req.user.id,
@@ -499,12 +523,14 @@ studentServices.get("/materials/:id/file", async (req, res) => {
     [scope, args] = materialScope(req);
   const [file] = await rows(
     pool,
-    `SELECT p.document,p.filename FROM protected_material_files p JOIN materials m ON m.id=p.material JOIN offerings o ON o.id=m.offering WHERE m.id=? AND ${scope}`,
+    `SELECT p.filename FROM protected_material_files p JOIN materials m ON m.id=p.material JOIN offerings o ON o.id=m.offering WHERE m.id=? AND ${scope}`,
     [id, ...args],
   );
   if (!file) fail(404, "NOT_FOUND", "Material unavailable for this account.");
+  const document = await readBlob(pool, { table: "protected_material_files", column: "document", key: "material", id });
+  if (!document) fail(404, "NOT_FOUND", "Material unavailable for this account.");
   await audit(pool, req.user.id, "MATERIAL_DOWNLOADED", "materials", id);
-  res.attachment(file.filename).type("application/pdf").send(file.document);
+  res.attachment(file.filename).type("application/pdf").send(document);
 });
 
 studentServices.put("/admit-card-permissions", async (req, res) => {
@@ -582,6 +608,7 @@ export async function renderStudentReport({
   subtitle,
   lines,
   reference,
+  courseTable = null,
 }) {
   const doc = new PDFDocument({
     size: "A4",
@@ -637,7 +664,66 @@ export async function renderStudentReport({
   write(identity.name, true);
   doc.fontSize(10);
   write(`Student ID: ${identity.student_no}    Program: ${identity.program}`);
+  if (identity.department || identity.batch)
+    write(`Department: ${identity.department ?? "Unavailable"}    Batch: ${identity.batch ?? "Unavailable"}`);
+  if (identity.admission_session || identity.advisor)
+    write(`Admission: ${identity.admission_session ?? "Unavailable"}    Advisor: ${identity.advisor ?? "Unavailable"}`);
   doc.moveDown();
+  if (courseTable?.length) {
+    const columns=[
+      {key:"code",label:"Course code",width:62},
+      {key:"title",label:"Course title / semester",width:214},
+      {key:"credits",label:"Credits",width:48,align:"right"},
+      {key:"mark",label:"Mark",width:56,align:"right"},
+      {key:"letter",label:"Grade",width:49,align:"center"},
+      {key:"points",label:"Points",width:70,align:"right"},
+    ];
+    const cellFont=(value,bold=false) => /[\u0980-\u09FF]/.test(String(value)) ? "Bengali" : bold ? "Helvetica-Bold" : "Helvetica";
+    const cellHeight=(value,width,bold=false) => {
+      const text=safe(value),bengali=/[\u0980-\u09FF]/.test(text);
+      const height=doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(9).heightOfString(text.replace(/[\u0980-\u09FF]/g,"W"),{width:width-12,lineGap:2});
+      return height+(bengali ? doc.font("Bengali").currentLineHeight(true) : 0)+14;
+    };
+    const drawCell=(value,x,y,column,bold=false) => {
+      const segments=safe(value).split(/([\u0980-\u09FF\u200C\u200D]+)/).filter(Boolean);
+      segments.forEach((segment,index) => {
+        doc.font(cellFont(segment,bold)).fontSize(9).fillColor("#172d3b");
+        const settings={width:column.width-12,lineGap:2,align:column.align ?? "left",continued:index<segments.length-1};
+        if (index===0) doc.text(segment,x+6,y+7,settings); else doc.text(segment,settings);
+      });
+    };
+    const drawRow=(row,header,index=0) => {
+      const height=Math.max(header ? 32 : 34,...columns.map((column) => {
+        const value=header ? column.label : safe(row[column.key]);
+        return cellHeight(value,column.width,header);
+      }));
+      const top=doc.y;
+      doc.rect(48,top,499,height).fill(header ? "#e8edf2" : index%2 ? "#f6f8fa" : "#ffffff");
+      let x=48;
+      for (const column of columns) {
+        const value=header ? column.label : safe(row[column.key]);
+        drawCell(value,x,top,column,header);
+        doc.moveTo(x,top).lineTo(x,top+height).strokeColor("#d4dce3").lineWidth(0.5).stroke();
+        x+=column.width;
+      }
+      doc.moveTo(547,top).lineTo(547,top+height).stroke();
+      doc.moveTo(48,top+height).lineTo(547,top+height).stroke();
+      doc.x=48;doc.y=top+height;
+      return height;
+    };
+    const continuation=() => {
+      doc.addPage();doc.font("Helvetica-Bold").fontSize(12).fillColor("#173f35");
+      write(`${title} - continued`,true);doc.fontSize(9).fillColor("#42564f");
+      write(`${identity.name} | ${identity.student_no}`);doc.moveDown();drawRow({},true);
+    };
+    if (doc.y>690) continuation(); else drawRow({},true);
+    courseTable.forEach((row,index) => {
+      const height=Math.max(34,...columns.map((column) => cellHeight(row[column.key],column.width)));
+      if (doc.y+height>742) continuation();
+      drawRow(row,false,index);
+    });
+    doc.y+=16;
+  }
   for (const line of lines) {
     const height =
       doc
@@ -686,9 +772,15 @@ studentServices.get(
     const titles = {
       transcript: "Academic Transcript",
       enrollment: "Enrollment Confirmation",
+      "new-enrollment": "Enrollment Request Form",
       "admit-card": "Examination Admit Card",
       gradesheet: "Semester Gradesheet",
       receipt: "Payment Receipt",
+      "history-full": "Full Academic History",
+      "history-passed": "Passed Course History",
+      "history-failed": "Failed Course History",
+      "payment-status": "Student Payment Status",
+      "course-gradesheet": "Course Gradesheet",
     };
     const kind = req.params.kind;
     if (!Object.hasOwn(titles, kind))
@@ -696,7 +788,7 @@ studentServices.get(
     const semester = req.query.semester
       ? positive(req.query.semester, "semester")
       : null;
-    if (["enrollment", "admit-card", "gradesheet"].includes(kind) && !semester)
+    if (["enrollment", "new-enrollment", "admit-card", "gradesheet"].includes(kind) && !semester)
       fail(
         422,
         "SEMESTER_REQUIRED",
@@ -711,46 +803,54 @@ studentServices.get(
         ? await rows(db, "SELECT name FROM semesters WHERE id=?", [semester])
         : [];
       if (semester && !term) fail(404, "NOT_FOUND", "Semester unavailable.");
-      let lines = [];
-      if (kind === "transcript" || kind === "gradesheet") {
-        const grades = await rows(
-          db,
-          `SELECT c.code,c.name,c.credits,o.course,t.name semester,g.mark,g.letter,g.points,g.points grade_points,g.state result_state,1 published FROM grade_publications g JOIN results result ON result.reg=g.reg JOIN registrations r ON r.id=g.reg JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term WHERE r.student=? AND r.status='Approved' AND result.published=1 AND g.state IN ('Published','Locked')${kind === "gradesheet" ? " AND o.term=?" : ""} ORDER BY t.starts_on,c.code`,
-          kind === "gradesheet" ? [req.user.id, semester] : [req.user.id],
-        );
-        lines = grades.map(
-          (g) =>
-            `${g.semester} | ${g.code} - ${g.name}\nCredits: ${g.credits}   Mark: ${g.mark}   Grade: ${g.letter}   Grade points: ${g.points}`,
-        );
+      let lines = [],courseTable=null,reportIdentity=identity;
+      if (["transcript","gradesheet","history-full","history-passed","history-failed","course-gradesheet"].includes(kind)) {
+        const academic=await academicRecords(db,req.user);
+        reportIdentity=academic.identity;
+        let grades=academic.results.filter((grade) => !semester || grade.semester_id===semester);
+        if (kind==="history-passed") grades=grades.filter((grade) => grade.status==="Passed");
+        if (kind==="history-failed") grades=grades.filter((grade) => grade.status==="Failed");
+        if (kind==="course-gradesheet") {
+          const offering=positive(req.query.offering,"course offering");
+          grades=grades.filter((grade) => grade.offering===offering);
+          if (!grades.length) fail(404,"NOT_FOUND","Published course gradesheet unavailable for this account.");
+        }
+        courseTable=grades.map((grade) => ({code:grade.code,title:`${grade.title}\n${grade.semester} | ${grade.attempt_type}`,credits:Number(grade.credits).toFixed(1),mark:Number(grade.mark).toFixed(2),letter:grade.letter,points:Number(grade.grade_points).toFixed(2)}));
+        lines=[];
         if (grades.length) {
           const summary = performance(grades);
+          lines.push(`Published courses: ${grades.length}   Attempted credits: ${summary.attempted}   Earned credits: ${summary.earned}`);
+          if (kind==="course-gradesheet") {
+            const grade=grades[0];
+            lines.push(`Course: ${grade.code} - ${grade.title}\nSection: ${grade.section}   Instructor: ${grade.teacher}   Result: ${grade.status}`);
+            lines.push(`Recorded component marks: Coursework ${grade.assessment} / 100 (${grade.coursework_weight}% weight); Examination ${grade.exam} / 100 (${100-Number(grade.coursework_weight)}% weight).`);
+            lines.push(...grade.assessments.map((assessment) => `${assessment.title} | ${assessment.category}\nMark: ${assessment.mark} / ${assessment.maximum}   Weight: ${assessment.weight}%   Weighted mark: ${assessment.weighted_mark}`));
+            lines.push("The published final mark and grade are the authoritative result.");
+          }
           if (kind === "gradesheet") {
-            const cumulative = await rows(
-              db,
-              "SELECT o.course,c.credits,g.points grade_points,g.state result_state,1 published FROM grade_publications g JOIN results result ON result.reg=g.reg JOIN registrations r ON r.id=g.reg JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course WHERE r.student=? AND r.status='Approved' AND result.published=1 AND g.state IN ('Published','Locked')",
-              [req.user.id],
-            );
+            const selected=academic.semesters.find((item) => item.id===semester),cumulative=performance(academic.results.filter((grade) => !selected || grade.semester_starts_on<=selected.starts_on));
             lines.push(
-              `Semester GPA: ${summary.cgpa.toFixed(2)}   Cumulative CGPA: ${performance(cumulative).cgpa.toFixed(2)}`,
+              `Semester GPA: ${summary.cgpa.toFixed(2)}   Cumulative CGPA: ${cumulative.cgpa.toFixed(2)}`,
             );
-          } else
+          } else if (kind==="transcript" || kind==="history-full")
             lines.push(
-              `Cumulative CGPA: ${summary.cgpa.toFixed(2)}   Earned credits: ${summary.earned}`,
+              `${semester ? "Semester GPA" : "Cumulative CGPA"}: ${summary.cgpa.toFixed(2)}   Earned credits: ${summary.earned}`,
             );
           lines.push(
             "This portal copy includes published academic results only.",
           );
         }
-      } else if (kind === "enrollment") {
+      } else if (kind === "enrollment" || kind === "new-enrollment") {
         const regs = await rows(
           db,
-          "SELECT c.code,c.name,c.credits,o.section,u.name instructor FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher WHERE r.student=? AND o.term=? AND r.status='Approved' ORDER BY c.code",
-          [req.user.id, semester],
+          "SELECT c.code,c.name,c.credits,o.section,u.name instructor,r.status,COALESCE(details.attempt_type,'Regular') attempt_type FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher LEFT JOIN registration_details details ON details.reg=r.id WHERE r.student=? AND o.term=? AND (r.status='Approved' OR (?=1 AND r.status='Pending')) ORDER BY c.code",
+          [req.user.id, semester,kind==="new-enrollment" ? 1 : 0],
         );
         lines = regs.map(
           (r) =>
-            `${r.code} - ${r.name}\nCredits: ${r.credits}   Section: ${r.section}   Instructor: ${r.instructor}`,
+            `${r.code} - ${r.name}\nCredits: ${r.credits}   Section: ${r.section}   Instructor: ${r.instructor}\nAttempt: ${r.attempt_type}   Status: ${r.status}`,
         );
+        if (kind==="new-enrollment" && regs.length) lines.push("Pending course requests require advisor approval and are not confirmed enrollments.");
       } else if (kind === "admit-card") {
         const [permission] = await rows(
           db,
@@ -772,6 +872,10 @@ studentServices.get(
           (e) =>
             `${e.code} | ${e.exam_type} | ${e.title}\n${e.exam_date}   ${e.starts_at} - ${e.ends_at}   Venue: ${e.room}`,
         );
+      } else if (kind==="payment-status") {
+        const bills=await rows(db,`SELECT i.id,i.label,i.amount,i.due,t.name semester,i.amount-COALESCE((SELECT SUM(payment.amount) FROM receipts payment LEFT JOIN receipt_details detail ON detail.receipt=payment.id WHERE payment.invoice=i.id AND COALESCE(detail.state,'Valid')='Valid'),0) balance FROM invoices i LEFT JOIN invoice_details detail ON detail.invoice=i.id LEFT JOIN semesters t ON t.id=detail.term WHERE i.student=?${semester ? " AND detail.term=?" : ""} ORDER BY t.starts_on,i.id`,semester ? [req.user.id,semester] : [req.user.id]);
+        lines=bills.map((bill) => `${bill.semester ?? "University account"} | ${bill.label}\nBilled: BDT ${Number(bill.amount).toFixed(2)}   Verified payments/waivers: BDT ${(Number(bill.amount)-Number(bill.balance)).toFixed(2)}\nDue: BDT ${Number(bill.balance).toFixed(2)}   Payment deadline: ${bill.due}`);
+        if (bills.length) lines.push(`Total billed: BDT ${bills.reduce((sum,bill) => sum+Number(bill.amount),0).toFixed(2)}   Outstanding: BDT ${bills.reduce((sum,bill) => sum+Number(bill.balance),0).toFixed(2)}\nUnverified payment requests are excluded from confirmed payments.`);
       } else {
         const receipt = positive(req.query.receipt, "receipt");
         const [payment] = await rows(
@@ -803,10 +907,11 @@ studentServices.get(
       const buffer = await renderStudentReport({
         title: titles[kind],
         institution: p.institution_name,
-        identity,
+        identity:reportIdentity,
         subtitle: `${term?.name ?? "Published academic history"} | Generated ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" }).format(new Date())} (Asia/Dhaka)`,
         lines,
         reference,
+        courseTable,
       });
       await audit(db, req.user.id, "REPORT_GENERATED", kind, req.user.id);
       return buffer;

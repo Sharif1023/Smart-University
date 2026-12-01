@@ -1,13 +1,13 @@
 -- SMART UNIVERSITY ERP -- COMPLETE DATABASE SCHEMA + DEMO SEED
 -- Authoritative SQL source for direct import and db/setup.js.
--- Keep the three @campus-section markers: setup modes select these sections.
+-- Keep the five @campus-section markers: setup modes select these sections.
 -- Select your target database in MySQL Workbench/phpMyAdmin before running.
 -- Compatible with MySQL 8.0.16+ / MariaDB 10.11+; execute the WHOLE script.
 -- No database is selected, created, dropped or reset by this file.
 -- Includes demo accounts/data. Default demo password: CampusDemo2026!
 -- Optional: set @campus_demo_password_hash to a precomputed scrypt hash first.
 -- Custom .env DEMO_PASSWORD is hashed by the npm db:setup runner before seeding.
--- Windows local startup seeds only when users is empty; explicit setup/import includes demo data.
+-- Windows local startup keeps existing accounts and applies each new demo release only once.
 -- Existing databases: use a verified backup and db:migrate for schema-only upgrades.
 -- Demo seeds can backfill missing metadata; import is not a production no-op.
 -- MySQL DDL commits implicitly; the whole import is NOT an atomic transaction.
@@ -941,6 +941,70 @@ DROP PROCEDURE apply_campus_bundle_migrations$$
 DELIMITER ;
 
 -- =====================================================================
+
+-- Eight-semester course management: additive only; previous migration checksums stay unchanged.
+DELIMITER $
+DROP PROCEDURE IF EXISTS apply_campus_study_plan_migration$
+CREATE PROCEDURE apply_campus_study_plan_migration()
+BEGIN
+ DECLARE lock_name VARCHAR(64); DECLARE acquired INT DEFAULT 0;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN
+   IF acquired=1 THEN DO RELEASE_LOCK(lock_name); END IF;
+   RESIGNAL;
+ END;
+ SET lock_name=CONCAT('campus-migrate-',LEFT(SHA2(DATABASE(),256),32));
+ SELECT GET_LOCK(lock_name,30) INTO acquired;
+ IF acquired IS NULL OR acquired<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Another database migration is still running.'; END IF;
+ IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-eight-semester-study-plan.sql' AND checksum<>'d9116946538c5152d5242d3141fe0d9ef99db94f47150a98d11ec9fd7c58add7') THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Applied migration checksum differs: 2026-eight-semester-study-plan.sql';
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-eight-semester-study-plan.sql') THEN
+  CREATE TABLE IF NOT EXISTS study_plan_semesters (
+   program INT NOT NULL, batch VARCHAR(30) NOT NULL,
+   semester_number INT NOT NULL CHECK(semester_number BETWEEN 1 AND 8), term INT NOT NULL,
+   PRIMARY KEY(program,batch,semester_number), UNIQUE(program,batch,term),
+   FOREIGN KEY(program) REFERENCES programs(id), FOREIGN KEY(term) REFERENCES semesters(id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  CREATE TABLE IF NOT EXISTS registration_details (
+   reg INT PRIMARY KEY, attempt_type VARCHAR(16) NOT NULL DEFAULT 'Regular'
+   CHECK(attempt_type IN ('Regular','Retake','Recourse')), previous_reg INT,
+   FOREIGN KEY(reg) REFERENCES registrations(id), FOREIGN KEY(previous_reg) REFERENCES registrations(id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  INSERT INTO schema_migrations(filename,checksum) VALUES('2026-eight-semester-study-plan.sql','d9116946538c5152d5242d3141fe0d9ef99db94f47150a98d11ec9fd7c58add7');
+ END IF;
+ DO RELEASE_LOCK(lock_name);
+END$
+CALL apply_campus_study_plan_migration()$
+DROP PROCEDURE apply_campus_study_plan_migration$
+DELIMITER ;
+
+-- Main Student Portal publishing permissions; old migration checksums remain intact.
+DELIMITER $$
+DROP PROCEDURE IF EXISTS apply_campus_main_features_migration$$
+CREATE PROCEDURE apply_campus_main_features_migration()
+BEGIN
+ DECLARE lock_name VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE acquired INT DEFAULT 0;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN
+  IF acquired=1 THEN DO RELEASE_LOCK(lock_name); END IF;
+  RESIGNAL;
+ END;
+ SET lock_name=CONCAT('campus-migrate-',LEFT(SHA2(DATABASE(),256),32));
+ SELECT GET_LOCK(lock_name,30) INTO acquired;
+ IF acquired IS NULL OR acquired<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Another database migration is still running.'; END IF;
+ IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-student-main-features.sql' AND checksum<>'1e09d63254f1e8133f35596041120cffec65350535e8ffe00ec72c07061019cb') THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Applied migration checksum differs: 2026-student-main-features.sql';
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-student-main-features.sql') THEN
+  INSERT IGNORE INTO role_permissions(role_name,permission_name) VALUES('TEACHER','notice');
+  INSERT INTO schema_migrations(filename,checksum) VALUES('2026-student-main-features.sql','1e09d63254f1e8133f35596041120cffec65350535e8ffe00ec72c07061019cb');
+ END IF;
+ DO RELEASE_LOCK(lock_name);
+END$$
+CALL apply_campus_main_features_migration()$$
+DROP PROCEDURE apply_campus_main_features_migration$$
+DELIMITER ;
+
 -- @campus-section demo-seed
 -- 4. Shared demo seed
 -- =====================================================================
@@ -1822,4 +1886,390 @@ WHERE b.code='DEMO-RESERVE-26'
   AND NOT EXISTS (SELECT 1 FROM library_reservations r WHERE r.book=b.id AND r.student=u.id AND r.status IN ('Pending','Ready'));
 
 DELIMITER ;
--- Complete schema and demo seed import finished.
+-- Legacy demo seed complete; the current student demonstration follows.
+
+-- =====================================================================
+-- @campus-section student-demo
+-- 6. Coherent local demonstration: 100 students, 100 courses and eight semesters.
+-- These are explicitly sample academic records, not university production policies.
+-- This release seeds once; normal local startup never recreates completed requests.
+-- =====================================================================
+DELIMITER ;
+DELIMITER $$
+DROP PROCEDURE IF EXISTS seed_campus_student_demo_100$$
+CREATE PROCEDURE seed_campus_student_demo_100()
+seed_100: BEGIN
+ DECLARE v_program INT; DECLARE v_department INT; DECLARE v_batch VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE v_admin INT; DECLARE v_teacher INT; DECLARE v_advisor INT; DECLARE v_librarian INT;
+ DECLARE v_core INT; DECLARE v_student INT; DECLARE v_year INT; DECLARE v_term INT;
+ DECLARE v_course INT; DECLARE v_offer INT; DECLARE v_reg INT; DECLARE v_previous INT;
+ DECLARE v_room INT; DECLARE v_book INT; DECLARE v_copy INT; DECLARE v_loan INT;
+ DECLARE v_invoice INT; DECLARE v_receipt INT; DECLARE v_ticket INT; DECLARE v_period INT;
+ DECLARE v_material INT; DECLARE v_curriculum INT; DECLARE v_assessment INT;
+ DECLARE v_i INT DEFAULT 1; DECLARE v_s INT; DECLARE v_j INT; DECLARE v_k INT;
+ DECLARE v_start DATE; DECLARE v_end DATE; DECLARE v_day DATE; DECLARE v_current INT;
+ DECLARE v_mark DECIMAL(5,2); DECLARE v_points DECIMAL(3,2); DECLARE v_letter VARCHAR(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE v_name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; DECLARE v_title VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; DECLARE v_email VARCHAR(180) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE v_hash VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; DECLARE v_pdf LONGBLOB; DECLARE v_attempt VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+
+ IF EXISTS(SELECT 1 FROM release_seeds WHERE version='student-demo-100-eight-v1') THEN LEAVE seed_100; END IF;
+ SELECT id INTO v_core FROM users WHERE email='student@campus.test' LIMIT 1;
+ IF v_core IS NULL THEN LEAVE seed_100; END IF;
+ SELECT program_id,batch INTO v_program,v_batch FROM students WHERE user_id=v_core;
+ SELECT department_id INTO v_department FROM programs WHERE id=v_program;
+ SELECT id INTO v_admin FROM users WHERE email='admin@campus.test' LIMIT 1;
+ SELECT id INTO v_teacher FROM users WHERE email='teacher@campus.test' LIMIT 1;
+ SELECT id INTO v_advisor FROM users WHERE email='advisor@campus.test' LIMIT 1;
+ SELECT id INTO v_librarian FROM users WHERE email='librarian@campus.test' LIMIT 1;
+ IF v_program IS NULL OR v_admin IS NULL OR v_teacher IS NULL OR v_advisor IS NULL OR v_librarian IS NULL THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='The local 100-student demo requires the core seeded university accounts.';
+ END IF;
+ SET v_hash=COALESCE(@campus_demo_password_hash,(SELECT password_hash FROM users WHERE id=v_core));
+ SET v_pdf=UNHEX('255044462d312e340a312030206f626a0a3c3c202f54797065202f436174616c6f67202f5061676573203220302052203e3e0a656e646f626a0a322030206f626a0a3c3c202f54797065202f5061676573202f4b696473205b33203020525d202f436f756e742031203e3e0a656e646f626a0a332030206f626a0a3c3c202f54797065202f50616765202f506172656e74203220302052202f4d65646961426f78205b30203020353935203834325d202f5265736f7572636573203c3c202f466f6e74203c3c202f4631203420302052203e3e203e3e202f436f6e74656e7473203520302052203e3e0a656e646f626a0a342030206f626a0a3c3c202f54797065202f466f6e74202f53756274797065202f5479706531202f42617365466f6e74202f48656c766574696361203e3e0a656e646f626a0a352030206f626a0a3c3c202f4c656e677468203630203e3e0a73747265616d0a4254202f463120313420546620343020373630205464202843616d707573204465736b2064656d6f6e7374726174696f6e205044462920546a2045540a656e6473747265616d0a656e646f626a0a787265660a3020360a303030303030303030302036353533352066200a30303030303030303039203030303030206e200a30303030303030303538203030303030206e200a30303030303030313135203030303030206e200a30303030303030323431203030303030206e200a30303030303030333131203030303030206e200a747261696c65720a3c3c202f53697a652036202f526f6f74203120302052203e3e0a7374617274787265660a3432310a2525454f46');
+ START TRANSACTION;
+ SELECT id FROM workflow_lock WHERE id=1 FOR UPDATE;
+
+ INSERT IGNORE INTO academic_years(code,name,starts_on,ends_on) VALUES
+ ('STUDY-2024','Demo study year 1','2024-07-01','2025-06-30'),
+ ('STUDY-2025','Demo study year 2','2025-07-01','2026-06-30'),
+ ('STUDY-2026','Demo study year 3','2026-07-01','2027-06-30'),
+ ('STUDY-2027','Demo study year 4','2027-07-01','2028-06-30');
+ SET v_s=1;
+ WHILE v_s<=8 DO
+  SET v_start=DATE_ADD('2024-07-01',INTERVAL ((v_s-1)*6) MONTH);
+  SET v_end=DATE_SUB(DATE_ADD(v_start,INTERVAL 6 MONTH),INTERVAL 1 DAY);
+  SELECT id INTO v_year FROM academic_years WHERE code=CONCAT('STUDY-',YEAR(DATE_SUB(v_start,INTERVAL IF(MONTH(v_start)=1,6,0) MONTH)));
+  INSERT IGNORE INTO semesters(code,name,year_id,starts_on,ends_on,opens_on,closes_on,drop_on,active)
+    VALUES(CONCAT('STUDY-S',v_s),CONCAT('Semester ',v_s),v_year,v_start,v_end,v_start,v_end,v_end,1);
+  SELECT id INTO v_term FROM semesters WHERE code=CONCAT('STUDY-S',v_s);
+  INSERT IGNORE INTO study_plan_semesters(program,batch,semester_number,term) VALUES(v_program,v_batch,v_s,v_term);
+  SET v_s=v_s+1;
+ END WHILE;
+ SELECT term INTO v_current FROM study_plan_semesters WHERE program=v_program AND batch=v_batch AND semester_number=5;
+ INSERT IGNORE INTO rooms(name,capacity,kind) VALUES('Demo CSE Lecture Hall',160,'Classroom');
+ SELECT id INTO v_room FROM rooms WHERE name='Demo CSE Lecture Hall';
+ INSERT IGNORE INTO room_details(room,code,building,department,active) VALUES(v_room,'STUDY-CSE-HALL','Academic Building',v_department,1);
+ INSERT IGNORE INTO courses(code,name,department_id,credits) VALUES
+  ('STU001','Introduction to Programming',v_department,3),
+  ('STU002','Programming Laboratory',v_department,3),
+  ('STU003','Discrete Mathematics',v_department,3),
+  ('STU004','Calculus I',v_department,3),
+  ('STU005','English Communication',v_department,3),
+  ('STU006','Physics for Computing',v_department,3),
+  ('STU007','Physics Laboratory',v_department,3),
+  ('STU008','Digital Logic Design',v_department,3),
+  ('STU009','Digital Logic Laboratory',v_department,3),
+  ('STU010','Computer Fundamentals',v_department,3),
+  ('STU011','Academic Writing',v_department,3),
+  ('STU012','Linear Algebra',v_department,3),
+  ('STU013','Problem Solving Workshop',v_department,3),
+  ('STU014','Object Oriented Programming',v_department,3),
+  ('STU015','Object Oriented Programming Laboratory',v_department,3),
+  ('STU016','Data Structures',v_department,3),
+  ('STU017','Data Structures Laboratory',v_department,3),
+  ('STU018','Calculus II',v_department,3),
+  ('STU019','Probability and Statistics',v_department,3),
+  ('STU020','Electronic Circuits',v_department,3),
+  ('STU021','Electronic Circuits Laboratory',v_department,3),
+  ('STU022','Bangladesh Studies',v_department,3),
+  ('STU023','Technical Communication',v_department,3),
+  ('STU024','Numerical Methods',v_department,3),
+  ('STU025','Numerical Methods Laboratory',v_department,3),
+  ('STU026','Algorithm Design',v_department,3),
+  ('STU027','Algorithms Laboratory',v_department,3),
+  ('STU028','Database Management Systems',v_department,3),
+  ('STU029','Database Laboratory',v_department,3),
+  ('STU030','Computer Architecture',v_department,3),
+  ('STU031','Theory of Computation',v_department,3),
+  ('STU032','Software Engineering',v_department,3),
+  ('STU033','Software Engineering Laboratory',v_department,3),
+  ('STU034','Signals and Systems',v_department,3),
+  ('STU035','Signals Laboratory',v_department,3),
+  ('STU036','Professional Ethics',v_department,3),
+  ('STU037','Web Development',v_department,3),
+  ('STU038','Web Development Laboratory',v_department,3),
+  ('STU039','Operating Systems',v_department,3),
+  ('STU040','Operating Systems Laboratory',v_department,3),
+  ('STU041','Computer Networks',v_department,3),
+  ('STU042','Computer Networks Laboratory',v_department,3),
+  ('STU043','Microprocessors',v_department,3),
+  ('STU044','Microprocessors Laboratory',v_department,3),
+  ('STU045','System Analysis and Design',v_department,3),
+  ('STU046','System Analysis Laboratory',v_department,3),
+  ('STU047','Human Computer Interaction',v_department,3),
+  ('STU048','User Interface Laboratory',v_department,3),
+  ('STU049','Applied Statistics',v_department,3),
+  ('STU050','Research Methods',v_department,3),
+  ('STU051','Advanced Database Systems',v_department,3),
+  ('STU052','Advanced Database Laboratory',v_department,3),
+  ('STU053','Internet Programming',v_department,3),
+  ('STU054','Internet Programming Laboratory',v_department,3),
+  ('STU055','Information Security',v_department,3),
+  ('STU056','Information Security Laboratory',v_department,3),
+  ('STU057','Compiler Design',v_department,3),
+  ('STU058','Compiler Laboratory',v_department,3),
+  ('STU059','Embedded Systems',v_department,3),
+  ('STU060','Embedded Systems Laboratory',v_department,3),
+  ('STU061','Software Quality Assurance',v_department,3),
+  ('STU062','Software Testing Laboratory',v_department,3),
+  ('STU063','Project Management',v_department,3),
+  ('STU064','Distributed Systems',v_department,3),
+  ('STU065','Distributed Systems Laboratory',v_department,3),
+  ('STU066','Mobile Application Development',v_department,3),
+  ('STU067','Mobile Application Laboratory',v_department,3),
+  ('STU068','Computer Graphics',v_department,3),
+  ('STU069','Computer Graphics Laboratory',v_department,3),
+  ('STU070','Digital Image Processing',v_department,3),
+  ('STU071','Image Processing Laboratory',v_department,3),
+  ('STU072','Data Communication',v_department,3),
+  ('STU073','Data Communication Laboratory',v_department,3),
+  ('STU074','IT Service Management',v_department,3),
+  ('STU075','Requirements Engineering',v_department,3),
+  ('STU076','Cloud Computing Foundations',v_department,3),
+  ('STU077','Cloud Computing Laboratory',v_department,3),
+  ('STU078','Network Administration',v_department,3),
+  ('STU079','Network Administration Laboratory',v_department,3),
+  ('STU080','Database Administration',v_department,3),
+  ('STU081','Database Administration Laboratory',v_department,3),
+  ('STU082','Parallel Computing',v_department,3),
+  ('STU083','Parallel Computing Laboratory',v_department,3),
+  ('STU084','Multimedia Systems',v_department,3),
+  ('STU085','Multimedia Laboratory',v_department,3),
+  ('STU086','Cryptography',v_department,3),
+  ('STU087','Cryptography Laboratory',v_department,3),
+  ('STU088','Enterprise Application Development',v_department,3),
+  ('STU089','Enterprise Application Laboratory',v_department,3),
+  ('STU090','Advanced Software Architecture',v_department,3),
+  ('STU091','Advanced Architecture Laboratory',v_department,3),
+  ('STU092','Information Systems Management',v_department,3),
+  ('STU093','Business Process Management',v_department,3),
+  ('STU094','Technology Entrepreneurship',v_department,3),
+  ('STU095','Technical Documentation',v_department,3),
+  ('STU096','Engineering Economics',v_department,3),
+  ('STU097','Operations Research',v_department,3),
+  ('STU098','Operations Research Laboratory',v_department,3),
+  ('STU099','Computational Mathematics',v_department,3),
+  ('STU100','Software Maintenance',v_department,3);
+ SET v_i=1;
+ WHILE v_i<=100 DO
+  SET v_s=FLOOR((v_i-1)*8/100)+1;
+  SELECT term INTO v_term FROM study_plan_semesters WHERE program=v_program AND batch=v_batch AND semester_number=v_s;
+  SELECT id,name INTO v_course,v_title FROM courses WHERE code=CONCAT('STU',LPAD(v_i,3,'0'));
+  SELECT starts_on,ends_on INTO v_start,v_end FROM semesters WHERE id=v_term;
+  INSERT IGNORE INTO course_descriptions(course,description) VALUES(v_course,CONCAT('Sample syllabus for ',v_title,'. Learning outcomes, weekly study topics and assessment guidance are provided for the local demonstration.'));
+  INSERT IGNORE INTO offerings(course,term,teacher,program,batch,section,capacity,kind) VALUES(v_course,v_term,v_teacher,v_program,v_batch,'A',160,'Classroom');
+  SELECT id INTO v_offer FROM offerings WHERE course=v_course AND term=v_term AND section='A';
+  INSERT IGNORE INTO section_details(offering,status) VALUES(v_offer,'Active');
+  INSERT IGNORE INTO marking_policy(offering,coursework_weight) VALUES(v_offer,40);
+  SET v_k=v_i-CEIL((v_s-1)*100/8);
+  INSERT IGNORE INTO timetable(offering,room,slot,published) VALUES(v_offer,v_room,MOD((v_k-1)*6,25)+1,1);
+  INSERT IGNORE INTO assessments(offering,title,category,maximum,weight,due) VALUES(v_offer,'Semester coursework','Coursework',100,40,DATE_SUB(v_end,INTERVAL 30 DAY));
+  SET v_j=0;
+  WHILE v_j<4 DO
+   SET v_day=DATE_ADD(v_start,INTERVAL (14+v_j*7) DAY);
+   INSERT IGNORE INTO class_sessions(offering,day,status,actor) VALUES(v_offer,v_day,IF(v_s<=5,'Held','Planned'),v_teacher);
+   SET v_j=v_j+1;
+  END WHILE;
+  INSERT INTO materials(offering,title,url) VALUES(v_offer,CONCAT(v_title,' - sample syllabus'),'');
+  SET v_material=LAST_INSERT_ID();
+  INSERT INTO protected_material_files(material,kind,filename,document,uploaded_by) VALUES(v_material,IF(MOD(v_i,3)=0,'Notes','Syllabus'),CONCAT('study-',LPAD(v_i,3,'0'),'.pdf'),v_pdf,v_teacher);
+  INSERT IGNORE INTO exam_schedules(offering,title,exam_type,exam_date,starts_at,ends_at,room,state,created_by) VALUES(v_offer,CONCAT(v_title,' final exam'),'Final',DATE_SUB(v_end,INTERVAL (1+MOD(v_i,20)) DAY),'09:00:00','11:00:00',v_room,'Published',v_admin);
+  INSERT IGNORE INTO course_evaluation_periods(offering,opens_at,closes_at,created_by) VALUES(v_offer,CONCAT(DATE_SUB(v_end,INTERVAL 60 DAY),' 00:00:00'),CONCAT(DATE_ADD(v_end,INTERVAL 15 DAY),' 23:59:59'),v_admin);
+  INSERT INTO notices(title,body,audience,target,author) VALUES(CONCAT('Semester ',v_s,': ',v_title,' study update'),CONCAT('Sample announcement: review the syllabus, class timetable and assessment dates for ',v_title,'.'),IF(MOD(v_i,4)=0,'Department','Semester'),IF(MOD(v_i,4)=0,v_department,v_term),v_admin);
+  SET v_k=LAST_INSERT_ID();
+  INSERT INTO notice_details(notice,state,starts,ends) VALUES(v_k,'Published',v_start,DATE_ADD(v_end,INTERVAL 30 DAY));
+  INSERT IGNORE INTO books(code,title,author,copies) VALUES(CONCAT('STUDY-B',LPAD(v_i,3,'0')),CONCAT(v_title,' Handbook'),CONCAT(ELT(MOD(v_i-1,10)+1,'Amina Rahman','Nadia Karim','Farhan Ahmed','Rafi Hasan','Sami Islam','Tasnim Akter','Nabila Sultana','Arif Chowdhury','Ishrat Jahan','Fahim Hossain'),' (Demo Edition)'),3);
+  SELECT id INTO v_book FROM books WHERE code=CONCAT('STUDY-B',LPAD(v_i,3,'0'));
+  SET v_j=1; WHILE v_j<=3 DO
+   INSERT IGNORE INTO book_copies(book,accession) VALUES(v_book,CONCAT('STUDY-B',LPAD(v_i,3,'0'),'-',v_j));
+   SET v_j=v_j+1;
+  END WHILE;
+  INSERT IGNORE INTO book_editions(book,isbn,category,edition,publisher,published_year) VALUES(v_book,CONCAT('978-00-',LPAD(v_i,6,'0')),'Computer Science','Sample first edition','Campus Demo Press',2026);
+  SET v_i=v_i+1;
+ END WHILE;
+ -- Repeat offerings use the same course identity, not duplicate academic courses.
+ SET v_i=1; WHILE v_i<=2 DO
+  SELECT id,name INTO v_course,v_title FROM courses WHERE code=CONCAT('STU',LPAD(v_i,3,'0'));
+  INSERT IGNORE INTO offerings(course,term,teacher,program,batch,section,capacity,kind) VALUES(v_course,v_current,v_teacher,v_program,v_batch,'A',160,'Classroom');
+  SELECT id INTO v_offer FROM offerings WHERE course=v_course AND term=v_current AND section='A';
+  INSERT IGNORE INTO section_details(offering,status) VALUES(v_offer,'Active');
+  INSERT IGNORE INTO marking_policy(offering,coursework_weight) VALUES(v_offer,40);
+  INSERT IGNORE INTO timetable(offering,room,slot,published) VALUES(v_offer,v_room,25+v_i,1);
+  INSERT INTO materials(offering,title,url) VALUES(v_offer,CONCAT(v_title,' - repeat course study guide'),'');
+  SET v_material=LAST_INSERT_ID();
+  INSERT INTO protected_material_files(material,kind,filename,document,uploaded_by) VALUES(v_material,'Notes',CONCAT('study-repeat-',v_i,'.pdf'),v_pdf,v_teacher);
+  SET v_i=v_i+1;
+ END WHILE;
+ -- All mapped courses are sample curriculum entries; existing real curriculum versions are never replaced.
+ INSERT IGNORE INTO program_curricula(program,batch,version,total_credits,approved,created_by) VALUES(v_program,v_batch,'Demo CSE 8-semester curriculum (sample)',(SELECT credits FROM programs WHERE id=v_program),IF(EXISTS(SELECT 1 FROM program_curricula c WHERE c.program=v_program AND c.batch=v_batch AND c.approved=1),0,1),v_admin);
+ SELECT id INTO v_curriculum FROM program_curricula WHERE program=v_program AND batch=v_batch AND version='Demo CSE 8-semester curriculum (sample)';
+ INSERT IGNORE INTO curriculum_requirements(curriculum,course,minimum_points,required)
+ SELECT v_curriculum,id,2,CAST(SUBSTRING(code,4) AS UNSIGNED)<=48 FROM courses WHERE code REGEXP '^STU[0-9]{3}$';
+
+ SET v_i=0;
+ WHILE v_i<=100 DO
+  IF v_i=0 THEN SET v_student=v_core; ELSE
+   SET v_email=CONCAT('student',LPAD(v_i,3,'0'),'@demo.campus.test');
+   SET v_name=CONCAT(ELT(MOD(v_i-1,20)+1,'Amina','Rafi','Nabila','Sami','Tasnim','Arif','Ishrat','Farhan','Nadia','Fahim','Sumaiya','Tanvir','Maliha','Saif','Nusrat','Raihan','Sadika','Hasib','Anika','Rakib'),' ',ELT(MOD(FLOOR((v_i-1)/20),5)+1,'Rahman','Hasan','Karim','Islam','Ahmed'));
+   INSERT IGNORE INTO users(email,name,password_hash,role,active) VALUES(v_email,v_name,v_hash,'STUDENT',1);
+   SELECT id INTO v_student FROM users WHERE email=v_email;
+   INSERT IGNORE INTO students(user_id,student_no,program_id,batch,status) VALUES(v_student,CONCAT('2026-DEMO-',LPAD(v_i,3,'0')),v_program,v_batch,'ACTIVE');
+  END IF;
+  INSERT IGNORE INTO student_profiles(student,date_of_birth,phone,present_address,permanent_address,guardian_name,guardian_phone,emergency_name,emergency_phone)
+   VALUES(v_student,DATE_ADD('2003-01-01',INTERVAL MOD(v_i*17,700) DAY),CONCAT('017',LPAD(v_i,8,'0')),CONCAT('Demo student residence ',v_i,', Dhaka'),CONCAT('Sample home address ',v_i,', Bangladesh'),CONCAT('Guardian of demo student ',v_i),CONCAT('018',LPAD(v_i,8,'0')),CONCAT('Emergency contact ',v_i),CONCAT('019',LPAD(v_i,8,'0')));
+  INSERT IGNORE INTO notification_preferences(user_id) VALUES(v_student);
+  INSERT IGNORE INTO advising(student,advisor) VALUES(v_student,v_advisor);
+  INSERT IGNORE INTO student_details(student,admission) SELECT v_student,term FROM study_plan_semesters WHERE program=v_program AND batch=v_batch AND semester_number=1;
+  INSERT INTO advisor_history(student,advisor,effective,actor) VALUES(v_student,v_advisor,'2024-07-01',v_admin);
+  INSERT IGNORE INTO university_email_accounts(student,address,status,updated_by) VALUES(v_student,CONCAT('student',LPAD(v_i,3,'0'),'@students.campus.test'),'Active',v_admin);
+  INSERT INTO profile_update_requests(student,changes_json,reason,status,reviewer,review_note,reviewed_at)
+   VALUES(v_student,JSON_OBJECT('guardian_name',CONCAT('Guardian of demo student ',v_i)),'Sample guardian record review',IF(v_i=0,'Approved','Pending'),IF(v_i=0,v_admin,NULL),IF(v_i=0,'Sample request already matches the displayed record.',NULL),IF(v_i=0,NOW(),NULL));
+  SET v_s=1;
+  WHILE v_s<=8 DO
+   SELECT term INTO v_term FROM study_plan_semesters WHERE program=v_program AND batch=v_batch AND semester_number=v_s;
+   SELECT starts_on,ends_on INTO v_start,v_end FROM semesters WHERE id=v_term;
+   IF v_s<=5 THEN
+    SET v_j=0;
+    WHILE v_j<4 DO
+     SET v_k=CEIL((v_s-1)*100/8)+1+v_j;
+     SELECT id INTO v_course FROM courses WHERE code=CONCAT('STU',LPAD(v_k,3,'0'));
+     SELECT id INTO v_offer FROM offerings WHERE course=v_course AND term=v_term AND section='A';
+     INSERT IGNORE INTO registrations(student,offering,status) VALUES(v_student,v_offer,'Approved');
+     SELECT id INTO v_reg FROM registrations WHERE student=v_student AND offering=v_offer;
+     INSERT IGNORE INTO registration_details(reg,attempt_type) VALUES(v_reg,'Regular');
+     INSERT INTO registration_events(reg,actor,state,comment_text) VALUES(v_reg,v_advisor,'Approved','Demo eight-semester course enrollment');
+     IF v_s<5 THEN
+      SET v_mark=IF(v_s=1 AND v_j=0,30,55+MOD(v_i*3+v_s*7+v_j*4,35));
+      SELECT letter,points INTO v_letter,v_points FROM grade_bands WHERE program=v_program AND minimum<=v_mark ORDER BY minimum DESC LIMIT 1;
+      INSERT IGNORE INTO results(reg,assessment,exam,published) VALUES(v_reg,v_mark,v_mark,1);
+      INSERT IGNORE INTO grade_publications(reg,letter,points,mark,state,actor) VALUES(v_reg,v_letter,v_points,v_mark,'Locked',v_teacher);
+      SELECT id INTO v_assessment FROM assessments WHERE offering=v_offer AND title='Semester coursework';
+      INSERT IGNORE INTO assessment_marks(assessment_id,reg,mark,actor) VALUES(v_assessment,v_reg,v_mark,v_teacher);
+     END IF;
+     SET v_k=0; WHILE v_k<4 DO
+      SET v_day=DATE_ADD(v_start,INTERVAL (14+v_k*7) DAY);
+      INSERT IGNORE INTO attendance(reg,day,present) VALUES(v_reg,v_day,IF(MOD(v_i+v_k+v_j,7)=0,0,1));
+      INSERT IGNORE INTO attendance_status(reg,day,status,actor) VALUES(v_reg,v_day,IF(MOD(v_i+v_k+v_j,7)=0,'Absent','Present'),v_teacher);
+      SET v_k=v_k+1;
+     END WHILE;
+     SET v_j=v_j+1;
+    END WHILE;
+   END IF;
+   INSERT IGNORE INTO invoices(student,label,amount,due) VALUES(v_student,CONCAT('Demo Semester ',v_s,' tuition and registration'),13500,DATE_ADD(v_start,INTERVAL 30 DAY));
+   SELECT id INTO v_invoice FROM invoices WHERE student=v_student AND label=CONCAT('Demo Semester ',v_s,' tuition and registration');
+   INSERT IGNORE INTO invoice_details(invoice,term,issued) VALUES(v_invoice,v_term,LEAST(v_start,CURRENT_DATE));
+   INSERT INTO invoice_items(invoice,label,amount) VALUES(v_invoice,'Tuition fee',12000),(v_invoice,'Semester registration',1500);
+   IF v_s<=5 THEN
+    INSERT IGNORE INTO receipts(invoice,amount,kind,reference) VALUES(v_invoice,IF(v_s<5,13500,4500),'Payment',CONCAT('STUDY-',LPAD(v_i,3,'0'),'-S',v_s));
+    SELECT id INTO v_receipt FROM receipts WHERE reference=CONCAT('STUDY-',LPAD(v_i,3,'0'),'-S',v_s);
+    INSERT IGNORE INTO receipt_details(receipt,state,method,actor) VALUES(v_receipt,'Valid','Bank transfer',v_admin);
+   END IF;
+   IF v_s=5 THEN
+    INSERT IGNORE INTO student_payment_requests(student,invoice,semester_id,amount,method,reference,student_note) VALUES(v_student,v_invoice,v_term,1500,'Bank transfer',CONCAT('STUDY-PENDING-',LPAD(v_i,3,'0')),'Sample payment reference awaiting Accounts verification; not a confirmed payment.');
+   END IF;
+   SET v_s=v_s+1;
+  END WHILE;
+  IF v_i>0 THEN
+   SET v_k=IF(MOD(v_i,2)=0,1,2); SET v_attempt=IF(v_k=1,'Retake','Recourse');
+   SELECT id INTO v_course FROM courses WHERE code=CONCAT('STU',LPAD(v_k,3,'0'));
+   SELECT id INTO v_offer FROM offerings WHERE course=v_course AND term=v_current AND section='A';
+   SELECT r.id INTO v_previous FROM registrations r JOIN offerings o ON o.id=r.offering JOIN study_plan_semesters p ON p.term=o.term AND p.program=v_program AND p.batch=v_batch WHERE r.student=v_student AND o.course=v_course AND p.semester_number=1;
+   INSERT IGNORE INTO registrations(student,offering,status) VALUES(v_student,v_offer,'Approved');
+   SELECT id INTO v_reg FROM registrations WHERE student=v_student AND offering=v_offer;
+   INSERT IGNORE INTO registration_details(reg,attempt_type,previous_reg) VALUES(v_reg,v_attempt,v_previous);
+  END IF;
+  SELECT r.id INTO v_reg FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course WHERE r.student=v_student AND o.term=v_current AND c.code='STU051';
+  SELECT starts_on INTO v_start FROM semesters WHERE id=v_current;
+  INSERT INTO attendance_correction_requests(reg,student,day,requested_status,reason) VALUES(v_reg,v_student,DATE_ADD(v_start,INTERVAL 14 DAY),'Present','Sample request to verify the recorded attendance.');
+  SELECT r.id INTO v_previous FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN study_plan_semesters p ON p.term=o.term AND p.program=v_program AND p.batch=v_batch WHERE r.student=v_student AND c.code='STU001' AND p.semester_number=1;
+  INSERT INTO grade_review_requests(reg,student,reason) VALUES(v_previous,v_student,'Sample request for feedback on the unsuccessful first attempt.');
+  INSERT INTO student_document_requests(student,document_type,purpose,semester_id,status) VALUES(v_student,'Enrollment certificate','Sample semester enrollment confirmation',v_current,'Pending');
+  INSERT INTO support_tickets(student,category,subject,description,status,assigned_to,semester_id) VALUES(v_student,'Academic',CONCAT('Semester 5 course guidance - demo ',v_i),'Sample support request about selecting a course or understanding semester services.','In progress',v_admin,v_current);
+  SET v_ticket=LAST_INSERT_ID();
+  INSERT INTO support_replies(ticket,author,message) VALUES(v_ticket,v_admin,'Your demo request is in review. You can manage courses from My Semester and view published records from Results.');
+  INSERT INTO advising_meetings(student,advisor,requested_at,subject,message,status,review_note,reviewed_at)
+   VALUES(v_student,v_advisor,CONCAT(IF(MOD(v_i,4)=0,DATE_ADD('2026-11-01',INTERVAL MOD(v_i,25) DAY),DATE_ADD('2026-12-01',INTERVAL MOD(v_i,25) DAY)),' ',LPAD(9+MOD(FLOOR(v_i/25),4),2,'0'),':00:00'),'Semester 5 course planning','Sample request to discuss study progress and course choices.',IF(MOD(v_i,4)=0,'Completed',IF(MOD(v_i,3)=0,'Accepted','Pending')),'Demo advising record',NOW());
+  SELECT p.id INTO v_period FROM course_evaluation_periods p JOIN offerings o ON o.id=p.offering JOIN courses c ON c.id=o.course WHERE c.code='STU039' AND o.term=(SELECT term FROM study_plan_semesters WHERE program=v_program AND batch=v_batch AND semester_number=4);
+  IF v_i>0 THEN
+   INSERT IGNORE INTO course_evaluation_responses(period_id,student,teacher_rating,course_rating,comment_text) VALUES(v_period,v_student,3+MOD(v_i,3),3+MOD(v_i+1,3),'Sample confidential feedback for a completed semester course.');
+  END IF;
+  SELECT id INTO v_book FROM books WHERE code=CONCAT('STUDY-B',LPAD(GREATEST(v_i,1),3,'0'));
+  SELECT id INTO v_copy FROM book_copies WHERE book=v_book AND accession=CONCAT('STUDY-B',LPAD(GREATEST(v_i,1),3,'0'),'-',IF(v_i=0,2,1));
+  INSERT INTO loans(book,student,issued,due,returned,fine,semester_id) VALUES(v_book,v_student,DATE_SUB(CURRENT_DATE,INTERVAL 14 DAY),IF(MOD(v_i,10)=0,DATE_SUB(CURRENT_DATE,INTERVAL 3 DAY),DATE_ADD(CURRENT_DATE,INTERVAL 7 DAY)),IF(MOD(v_i,5)=0,DATE_SUB(CURRENT_DATE,INTERVAL 1 DAY),NULL),IF(MOD(v_i,5)=0,10,0),v_current);
+  SET v_loan=LAST_INSERT_ID();
+  INSERT INTO loan_copies(loan,copy_id) VALUES(v_loan,v_copy);
+  INSERT INTO fine_events(loan,actor,status,amount,reason) VALUES(v_loan,v_librarian,IF(MOD(v_i,5)=0,'Paid','Waived'),IF(MOD(v_i,5)=0,10,0),'Sample circulation review record');
+  INSERT INTO loan_renewal_requests(loan,student,requested_due,status,reviewed_by,review_reason,semester_id) SELECT v_loan,v_student,DATE_ADD(due,INTERVAL 7 DAY),IF(returned IS NULL,'Pending','Rejected'),IF(returned IS NULL,NULL,v_librarian),IF(returned IS NULL,NULL,'This sample loan was already returned.'),v_current FROM loans WHERE id=v_loan;
+  SELECT id INTO v_book FROM books WHERE code=CONCAT('STUDY-B',LPAD(MOD(v_i+10,100)+1,3,'0'));
+  INSERT INTO library_reservations(book,student,semester_id) VALUES(v_book,v_student,v_current);
+  INSERT INTO notifications(recipient,message) VALUES(v_student,'Semester 5 courses, fee information and class materials are available in your student portal.'),(v_student,'Your sample payment request is pending Accounts verification.'),(v_student,'Review your upcoming academic advising request from Campus Services.');
+  SET v_i=v_i+1;
+ END WHILE;
+ -- A dropped choice demonstrates submitting a new enrollment request.
+ SELECT id INTO v_course FROM courses WHERE code='STU056';
+ SELECT id INTO v_offer FROM offerings WHERE course=v_course AND term=v_current AND section='A';
+ INSERT IGNORE INTO registrations(student,offering,status) VALUES(v_core,v_offer,'Dropped');
+ SELECT id INTO v_reg FROM registrations WHERE student=v_core AND offering=v_offer;
+ INSERT IGNORE INTO registration_details(reg,attempt_type) VALUES(v_reg,'Regular');
+ INSERT IGNORE INTO university_email_policy(id,recovery_url,instructions,updated_by) VALUES(1,NULL,'Local demo addresses use the reserved .test domain and do not create real mailboxes. Contact Helpdesk for institution-approved email recovery instructions.',v_admin);
+ INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(v_admin,'SEED_STUDENT_DEMO_100','demo',v_core);
+ INSERT INTO release_seeds(version) VALUES('student-demo-100-eight-v1');
+ COMMIT;
+END$$
+CALL seed_campus_student_demo_100()$$
+DROP PROCEDURE seed_campus_student_demo_100$$
+DELIMITER ;
+-- Complete local database and eight-semester demonstration import finished.
+
+-- @campus-section main-features-demo
+-- Additive examples for the main-feature release; existing student work is preserved.
+DELIMITER $$
+DROP PROCEDURE IF EXISTS seed_campus_main_features_demo$$
+CREATE PROCEDURE seed_campus_main_features_demo()
+main_demo: BEGIN
+ DECLARE v_i INT DEFAULT 1; DECLARE v_student INT; DECLARE v_admin INT; DECLARE v_supervisor INT;
+ DECLARE v_term INT; DECLARE v_thesis INT; DECLARE v_offer INT; DECLARE v_reg INT;
+ DECLARE v_status VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE v_pdf LONGBLOB;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+ IF EXISTS(SELECT 1 FROM release_seeds WHERE version='student-main-features-demo-v1') THEN LEAVE main_demo; END IF;
+ IF NOT EXISTS(SELECT 1 FROM release_seeds WHERE version='student-demo-100-eight-v1') THEN LEAVE main_demo; END IF;
+ SELECT id INTO v_admin FROM users WHERE email='admin@campus.test';
+ SELECT id INTO v_supervisor FROM users WHERE email='thesis_supervisor@campus.test';
+ IF v_admin IS NULL OR v_supervisor IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='The main-feature demonstration requires seeded administrator and supervisor accounts.'; END IF;
+ SET v_pdf=UNHEX('255044462d312e330a25ffffffff0a372030206f626a0a3c3c0a2f54797065202f506167650a2f506172656e742031203020520a2f4d65646961426f78205b302030203539352e3238203834312e38395d0a2f436f6e74656e74732035203020520a2f5265736f75726365732036203020520a2f55736572556e697420310a3e3e0a656e646f626a0a362030206f626a0a3c3c0a2f50726f63536574205b2f504446202f54657874202f496d61676542202f496d61676543202f496d616765495d0a2f466f6e74203c3c0a2f46312038203020520a3e3e0a2f436f6c6f725370616365203c3c0a3e3e0a3e3e0a656e646f626a0a352030206f626a0a3c3c0a2f4c656e677468203339340a2f46696c746572202f466c6174654465636f64650a3e3e0a73747265616d0a789c9d93b98edc400c44737d057f6065368fa21a1014185807ce0c28331c183ab20df6ff13833dd26076b581319124f6c1aa57542126a697424c83957ea8b4bc75ef5df9aafc7d3eea85dc28427b579adfba6f3f0a09d3bc77bf475714acc158e0c21339d3e886011e8a1a2a6c163251611a5180b089f80fcd3fbbd7b9fbf59f9d557b563b5b17b9b536a042c350b16343c1222963871eef06c79a6ba1f120e23c21db1352d87ba99f95b834bb8e1202c5201c863d38f5e9df1b14612b5068ee4c349029218e3770e1d850031389d3080f69f82caa7053efcdcd1696dfb93ed18b328dd120e4a51315a7f1195388e8dd70719531b608e113b566c363d8a92814dab464ef3495256114e1e010ec0d84450d6e363f5b61ecedb8e5edd6725b8ee31f062b2e84b1c22315eeb03c812d9f4f9887f688cb70853701828ae50ce28ee18ca960097f182846606fd587347086bfb4a1d43690770207e0af46f9b08415e5e89b1ae48e23d1e44879ee8a48950d4cb9727e028bd57e60b960d17008d694dda6f8fa1ffd03a910ec120a656e6473747265616d0a656e646f626a0a31302030206f626a0a285044464b6974290a656e646f626a0a31312030206f626a0a285044464b6974290a656e646f626a0a31322030206f626a0a28443a32303236313230313035333233325a290a656e646f626a0a31332030206f626a0a2846696374696f6e616c2073747564656e74207468657369732064656d6f6e7374726174696f6e290a656e646f626a0a31342030206f626a0a28536d61727420556e69766572736974792044656d6f290a656e646f626a0a392030206f626a0a3c3c0a2f50726f6475636572203130203020520a2f43726561746f72203131203020520a2f4372656174696f6e44617465203132203020520a2f5469746c65203133203020520a2f417574686f72203134203020520a3e3e0a656e646f626a0a382030206f626a0a3c3c0a2f54797065202f466f6e740a2f42617365466f6e74202f48656c7665746963610a2f53756274797065202f54797065310a2f456e636f64696e67202f57696e416e7369456e636f64696e670a3e3e0a656e646f626a0a342030206f626a0a3c3c0a3e3e0a656e646f626a0a332030206f626a0a3c3c0a2f54797065202f436174616c6f670a2f50616765732031203020520a2f4e616d65732032203020520a3e3e0a656e646f626a0a312030206f626a0a3c3c0a2f54797065202f50616765730a2f436f756e7420310a2f4b696473205b37203020525d0a3e3e0a656e646f626a0a322030206f626a0a3c3c0a2f4465737473203c3c0a20202f4e616d6573205b0a5d0a3e3e0a3e3e0a656e646f626a0a787265660a302031350a303030303030303030302036353533352066200a30303030303031313737203030303030206e200a30303030303031323334203030303030206e200a30303030303031313135203030303030206e200a30303030303031303934203030303030206e200a30303030303030323434203030303030206e200a30303030303030313337203030303030206e200a30303030303030303135203030303030206e200a30303030303030393937203030303030206e200a30303030303030383933203030303030206e200a30303030303030373130203030303030206e200a30303030303030373335203030303030206e200a30303030303030373630203030303030206e200a30303030303030373936203030303030206e200a30303030303030383533203030303030206e200a747261696c65720a3c3c0a2f53697a652031350a2f526f6f742033203020520a2f496e666f2039203020520a2f4944205b3c65306638633130376265633239623331666661663461613763313238336630633e203c65306638633130376265633239623331666661663461613763313238336630633e5d0a3e3e0a7374617274787265660a313238310a2525454f460a');
+ START TRANSACTION;
+ SELECT id FROM workflow_lock WHERE id=1 FOR UPDATE;
+ WHILE v_i<=100 DO
+  SET v_student=NULL; SET v_thesis=NULL; SET v_term=NULL; SET v_offer=NULL; SET v_reg=NULL;
+  SELECT s.user_id,p.term INTO v_student,v_term FROM students s JOIN users u ON u.id=s.user_id JOIN study_plan_semesters p ON p.program=s.program_id AND p.batch=s.batch AND p.semester_number=5 WHERE u.email=CONCAT('student',LPAD(v_i,3,'0'),'@demo.campus.test');
+  IF v_student IS NOT NULL THEN
+   SET v_status=ELT(MOD(v_i-1,3)+1,'Draft','Submitted','In progress');
+   IF NOT EXISTS(SELECT 1 FROM theses WHERE student=v_student) THEN
+    INSERT INTO theses(student,title,proposal,supervisor,status,semester_id) VALUES(v_student,CONCAT('Demo thesis ',LPAD(v_i,3,'0'),': Accessible university student services'),'Sample research proposal: investigate student needs, design a clear university service workflow, implement a prototype and evaluate usability with fictional study data.',IF(v_status='In progress',v_supervisor,NULL),v_status,v_term);
+    SET v_thesis=LAST_INSERT_ID();
+    INSERT INTO thesis_events(thesis,actor,state,note) VALUES(v_thesis,v_student,v_status,'Sample thesis topic and proposal for the local demonstration.');
+    IF v_status='In progress' THEN
+     INSERT INTO thesis_assignments(thesis,supervisor,actor) VALUES(v_thesis,v_supervisor,v_admin);
+     INSERT INTO thesis_updates(thesis,actor,note,filename,document) VALUES(v_thesis,v_student,'Sample draft submission for supervisor review.','demo-thesis-draft.pdf',v_pdf);
+     INSERT INTO thesis_feedback(submission,actor,note) VALUES(LAST_INSERT_ID(),v_supervisor,'Sample supervisor feedback: clarify the research question, explain the study method and include accessible interface evaluation criteria.');
+    END IF;
+   END IF;
+   SELECT o.id INTO v_offer FROM offerings o JOIN students s ON s.user_id=v_student JOIN courses c ON c.id=o.course WHERE o.program=s.program_id AND o.batch=s.batch AND o.term=v_term AND c.code='STU055' AND o.section='A';
+   IF v_offer IS NOT NULL AND NOT EXISTS(SELECT 1 FROM registrations WHERE student=v_student AND offering=v_offer) THEN
+    INSERT INTO registrations(student,offering,status) VALUES(v_student,v_offer,'Pending');
+    SET v_reg=LAST_INSERT_ID();
+    INSERT INTO registration_details(reg,attempt_type) VALUES(v_reg,'Regular');
+    INSERT INTO registration_events(reg,actor,state,comment_text) VALUES(v_reg,v_student,'Pending','Sample course request awaiting advisor review.');
+   END IF;
+  END IF;
+  SET v_i=v_i+1;
+ END WHILE;
+ INSERT INTO audit_logs(actor_id,action,resource) VALUES(v_admin,'SEED_MAIN_FEATURES_DEMO','demo');
+ INSERT INTO release_seeds(version) VALUES('student-main-features-demo-v1');
+ COMMIT;
+END$$
+CALL seed_campus_main_features_demo()$$
+DROP PROCEDURE seed_campus_main_features_demo$$
+DELIMITER ;

@@ -4,6 +4,7 @@ import { slots, rows, today, eligible } from "./records.js";
 import { actions, options } from "./forms.js";
 import { isIsoDate, isLocalTime } from "../validation.js";
 import { actionInStudentPortalScope } from "../scope.js";
+import { planCourseRequestCheck } from "../student-courses.js";
 export const reject = (msg) => fail(422, "INVALID_INPUT", msg);
 export async function mutate(
   db,
@@ -284,18 +285,25 @@ export async function mutate(
           b.kind,
         );
         break;
-      case "register":
+      case "register": {
+        const check = await planCourseRequestCheck(db,u.id,b.offering);
+        if (check.mapped && check.reason) reject(check.reason);
+        const [recorded] = await execute("SELECT r.id FROM registrations r WHERE r.student=? AND r.offering=? AND (EXISTS(SELECT 1 FROM results z WHERE z.reg=r.id) OR EXISTS(SELECT 1 FROM grade_publications z WHERE z.reg=r.id) OR EXISTS(SELECT 1 FROM assessment_marks z WHERE z.reg=r.id))",u.id,b.offering);
+        if (recorded) reject("A recorded grade belongs to this attempt. Choose a later semester to repeat the course.");
         await run(
           "INSERT INTO registrations(student,offering,status) VALUES(?,?,'Pending') ON DUPLICATE KEY UPDATE status='Pending'",
           u.id,
           b.offering,
         );
         break;
+      }
       case "review": {
         const o = d.offerings.find((o) => o.id === reg.offering),
           person = d.people.find((s) => s.id === reg.student);
+        const check = b.status === "Approved" ? await planCourseRequestCheck(db,reg.student,reg.offering,reg) : {mapped:false};
+        if (check.reason) reject(check.reason);
         if (
-          b.status === "Approved" &&
+          b.status === "Approved" && !check.mapped &&
           (o.enrolled >= o.capacity ||
             today() > o.drop_on ||
             !eligible(
@@ -309,7 +317,7 @@ export async function mutate(
             "Capacity, deadline or academic eligibility prevents approval.",
           );
         await run(
-          "UPDATE registrations SET status=? WHERE id=?",
+          "UPDATE registrations SET status=? WHERE id=? AND status='Pending'",
           b.status,
           b.reg,
         );
@@ -467,6 +475,8 @@ export async function mutate(
         );
         break;
       case "notice": {
+        if (u.role === "TEACHER" && (b.audience !== "Offering" || !d.offerings.some((o) => o.teacher === u.id && String(b.target) === "offerings-"+o.id)))
+          fail(403,"FORBIDDEN","Teachers can publish notices only for their assigned course sections.");
         const prefix = {
           Department: "departments",
           Program: "programs",

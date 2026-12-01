@@ -7,6 +7,8 @@ import { actions, options } from "./forms.js";
 import { rows, records, score, performance, slots, today } from "./records.js";
 import { mutate } from "./mutate.js";
 import { actionInStudentPortalScope } from "../scope.js";
+import { readBlob } from "../blob.js";
+import { visibleSemesters, selectSemester } from "../semesters.js";
 const table = (title, columns, items) => ({
   title,
   columns: columns.split(" "),
@@ -44,14 +46,9 @@ async function insights(_db, u, d) {
   return { summaries, terms, forecasts: [], recommendations: [] };
 }
 function resolveSemester(semesters, requested) {
-  const id = Number(requested);
-  const current =
-    semesters.find((s) => s.starts_on <= today() && s.ends_on >= today()) ??
-    semesters.find((s) => s.active) ??
-    semesters[0];
-  return (
-    (Number.isInteger(id) && semesters.find((s) => s.id === id)) || current
-  );
+  const term = selectSemester(semesters, requested);
+  if (!term) fail(409, "SEMESTER_UNAVAILABLE", "Your semester plan is not available yet. Please contact university administration.");
+  return term;
 }
 function forSemester(data, semester) {
   const termId = Number(semester.id),
@@ -109,7 +106,7 @@ function forSemester(data, semester) {
     bills,
     payments: data.payments.filter(hasTerm),
     notices: data.notices.filter(
-      (n) => n.audience !== "Semester" || Number(n.target) === termId,
+      (n) => (n.audience !== "Semester" || Number(n.target) === termId) && (n.audience !== "Offering" || offeringIds.has(Number(n.target))),
     ),
     routine: data.routine.filter((r) => offeringIds.has(r.offering)),
     materials: data.materials.filter((r) => offeringIds.has(r.offering)),
@@ -182,7 +179,7 @@ function view(u, allData, i, list, semester) {
       "Registration",
       table(
         "Registrations",
-        "id offering student_name code course_name credits instructor semester section status",
+        "id offering student_name code course_name credits instructor semester section status attempt_type",
         regs.map((r) => ({
           ...r,
           instructor: d.offerings.find((o) => o.id === r.offering)?.instructor,
@@ -299,7 +296,7 @@ function view(u, allData, i, list, semester) {
     "Routine",
     table(
       "Weekly timetable",
-      "code semester current_term section instructor room_name weekday start_time end_time time status",
+      "code course_name credits kind semester current_term section instructor room_name weekday start_time end_time time status",
       routine,
     ),
     ...(admin
@@ -481,17 +478,13 @@ function view(u, allData, i, list, semester) {
   };
 }
 export const operations = Router();
-operations.get("/semesters", async (_req, res) => {
-  const semesters = await rows(
-    pool,
-    "SELECT id,code,name,starts_on,ends_on,active FROM semesters ORDER BY starts_on DESC,id DESC",
-  );
-  res.json({
-    data: { semesters, current: resolveSemester(semesters, "")?.id ?? null },
-  });
+operations.get("/semesters", async (req, res) => {
+  const semesters = await visibleSemesters(pool, req.user);
+  res.json({data:{semesters,current:selectSemester(semesters, "")?.id ?? null}});
 });
 operations.get("/", async (req, res) => {
   const d = await records(pool, req.user);
+  d.catalog.semesters = await visibleSemesters(pool, req.user);
   const semester = resolveSemester(d.catalog.semesters, req.query.semester);
   res.json({
     data: view(
@@ -518,8 +511,9 @@ operations.get("/list/:section/:table", async (req, res) => {
       "INVALID_PAGE",
       "Use a positive page number and page size from 1 to 100.",
     );
-  const d = await records(pool, req.user),
-    semester = resolveSemester(d.catalog.semesters, req.query.semester),
+  const d = await records(pool, req.user);
+  d.catalog.semesters = await visibleSemesters(pool, req.user);
+  const semester = resolveSemester(d.catalog.semesters, req.query.semester),
     w = view(
       req.user,
       d,
@@ -565,6 +559,7 @@ operations.post("/action/:key", async (req, res) => {
     await transaction(async (db) => {
       await db.query("SELECT id FROM workflow_lock WHERE id=1 FOR UPDATE");
       const d = await records(db, req.user);
+      d.catalog.semesters = await visibleSemesters(db, req.user);
       const semester = resolveSemester(
         d.catalog.semesters,
         req.body?._semester,
@@ -599,13 +594,14 @@ operations.get("/notice-file/:id", async (req, res) => {
   const d = await records(pool, req.user);
   if (!d.notices.some((n) => String(n.id) === req.params.id && n.filename))
     fail(404, "NOT_FOUND", "Attachment unavailable.");
-  const [f] = await rows(
-    pool,
-    "SELECT filename,document FROM notice_details WHERE notice=?",
-    [req.params.id],
-  );
+  const file = await transaction(async (db) => {
+    const [metadata] = await rows(db, "SELECT filename FROM notice_details WHERE notice=?", [req.params.id]);
+    const document = await readBlob(db, { table: "notice_details", column: "document", key: "notice", id: Number(req.params.id) });
+    if (!metadata?.filename || !document) fail(404, "NOT_FOUND", "Attachment unavailable.");
+    return { filename: metadata.filename, document };
+  });
   res
-    .attachment(f.filename.replace(/[^a-zA-Z0-9._-]/g, "_"))
+    .attachment(file.filename.replace(/[^a-zA-Z0-9._-]/g, "_"))
     .type("application/pdf")
-    .send(f.document);
+    .send(file.document);
 });

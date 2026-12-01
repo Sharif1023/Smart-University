@@ -1,18 +1,20 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { api, downloadFile, Status, useLoad, useSemesterId } from "./shared";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, downloadFile, setSemesterId, Status, useLoad, useSemesterId } from "./shared";
 import {
-  GridView,
   WorkflowForm,
   type Grid,
   type Workspace,
 } from "./Operations";
+import { RecordCards } from "./StudentViews";
+import ThesisWorkspace from "./Thesis";
+import SemesterControls, { semesterLabel, type SemesterOption } from "./SemesterControls";
 
 export const studentModules = [
   {
     key: "enrollment",
     title: "Enrollment",
     description:
-      "Select courses, submit registration and follow advisor decisions.",
+      "Choose courses, retake or recourse a previous course, and manage your semester.",
   },
   {
     key: "evaluations",
@@ -92,6 +94,11 @@ export const studentModules = [
     description: "Contact your assigned advisor and request a meeting.",
   },
   {
+    key: "thesis",
+    title: "Thesis Management",
+    description: "Submit your topic, see your supervisor and share thesis work for feedback.",
+  },
+  {
     key: "digital-id",
     title: "Digital Student ID",
     description: "Create a temporary verification QR and manage its validity.",
@@ -104,25 +111,28 @@ export const studentModules = [
   },
 ] as const;
 export const studentNavigation = {
-  overview: "Dashboard",
-  profile: "Student Profile",
-  ...Object.fromEntries(
-    studentModules.map((module) => ["student/" + module.key, module.title]),
-  ),
-  "student/notifications": "Notifications",
+  overview: "Home",
+  "student/semester": "My Semester",
+  "student/results": "Results",
+  "student/accounts": "Payments",
+  services: "Campus Services",
+  profile: "Profile",
   "student/settings": "Settings",
-  security: "Account security",
 };
 
 export function StudentDirectory() {
   return (
     <>
-      <h1>Student services</h1>
+      <h1>Campus Services</h1>
       <p className="page-description">
-        Choose a service below, or use the navigation to open it directly.
+        Need something else? Find it here in a few simple groups.
       </p>
-      <div className="student-service-grid">
-        {studentModules.map((module) => (
+      {[
+        {title:"Study & records", keys:["reports","evaluations","advising","thesis","graduation"]},
+        {title:"Campus & support", keys:["notices","library","helpdesk"]},
+        {title:"My university account", keys:["email","digital-id","notifications"]},
+      ].map((group) => <section className="campus-service-group" key={group.title}><h2>{group.title}</h2><div className="student-service-grid">
+        {group.keys.map((key) => studentModules.find((module) => module.key === key) || {key:"notifications",title:"Notifications",description:"Read your personal university updates."}).map((module) => (
           <a
             className="student-service-card"
             key={module.key}
@@ -135,7 +145,7 @@ export function StudentDirectory() {
             <p>{module.description}</p>
           </a>
         ))}
-      </div>
+      </div></section>)}
     </>
   );
 }
@@ -224,10 +234,12 @@ const operationalModules: Record<string, OperationConfig> = {
   accounts: { groups: ["Finance"] },
   helpdesk: { groups: ["Student support"] },
   notices: { groups: ["Notices"] },
-  library: { groups: ["Library"] },
+  library: { groups: ["Library"], tables:["Search catalogue","Borrowing history","Fine history","Book reservations","Loan renewal requests"] },
   notifications: { groups: ["Notifications"] },
   settings: { groups: ["Account settings"] },
   reports: { groups: ["Student documents"] },
+  "attendance-requests": {groups:["Student services"],tables:["My attendance correction requests"],forms:[]},
+  "result-reviews": {groups:["Teaching"],tables:["Grade review requests"],forms:["grade_review_request"]},
 };
 
 function RecordsModule({ moduleKey }: { moduleKey: string }) {
@@ -244,7 +256,7 @@ function RecordsModule({ moduleKey }: { moduleKey: string }) {
     .filter((table) => !config.tables || config.tables.includes(table.title));
   const forms = groups
     .flatMap((group) => group.forms)
-    .filter((form) => !config.forms || config.forms.includes(form.key));
+    .filter((form) => (!config.forms || config.forms.includes(form.key)) && !(["read", "acknowledge"].includes(form.key) && tables.some((table) => table.columns.includes("id"))));
   if (moduleKey === "courses") {
     const directory =
       tables.find((table) => table.title === "Section directory")?.items ?? [];
@@ -366,10 +378,11 @@ function RecordsModule({ moduleKey }: { moduleKey: string }) {
         />
       ))}
       {tables.map((table) => (
-        <GridView
+        <RecordCards
           key={moduleKey + table.title}
           grid={table}
-          settings={data.settings}
+          currency={data.settings.currency_code}
+          saved={retry}
         />
       ))}
       {!tables.length && !forms.length && (
@@ -397,38 +410,67 @@ function RecordsModule({ moduleKey }: { moduleKey: string }) {
 
 function Reports() {
   const semester = useSemesterId();
+  const [kind, setKind] = useState(""), [offering, setOffering] = useState(""), [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [preview, setPreview] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null);
+  const reportRequest = useRef(0);
+  const { data: terms } = useLoad<{ semesters: SemesterOption[] }>("/operations/semesters");
+  const { data: records, error: recordsError, retry: retryRecords } = useLoad<{ semester_results: { offering: number; code: string; title: string }[] }>("/student-services/academic-records?semester=" + encodeURIComponent(semester));
+  const reportTypes = [
+    ["enrollment", "Enrollment Form (Semester Wise)"], ["transcript-session", "Transcript (Semester Wise)"],
+    ["history-full", "History (Full)"], ["history-passed", "History (Only Passed)"], ["history-failed", "History (Only Failed)"],
+    ["transcript-full", "Transcript (Full)"], ["payment-status", "Payment Status (Semester Wise)"],
+    ["new-enrollment", "New Enrollment Request Form"], ["admit-card", "Admit Card"],
+    ["gradesheet", "Semester Gradesheet"], ["course-gradesheet", "Course Gradesheet"],
+  ];
+  const fullHistory = ["history-full", "history-passed", "history-failed", "transcript-full"].includes(kind);
+  const reportKind = kind.startsWith("transcript-") ? "transcript" : kind;
+  const params = new URLSearchParams();
+  if (!fullHistory && semester) params.set("semester", semester);
+  if (kind === "course-gradesheet" && offering) params.set("offering", offering);
+  const reportPath = "/student-services/reports/" + reportKind + (params.size ? "?" + params : "");
+  const reportTitle = reportTypes.find(([key]) => key === kind)?.[1] ?? "Academic report";
+  useEffect(() => { setPreview(""); setMessage(""); setOffering(""); }, [kind, semester]);
+  useEffect(() => {reportRequest.current++; setBusy(false); return () => {reportRequest.current++;};}, [kind, semester, offering]);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  async function view(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const request = ++reportRequest.current; setBusy(true); setMessage(""); setPreview("");
+    try {
+      const response = await fetch("/api/v1" + reportPath, { headers: { Accept: "application/pdf" } });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        if (response.status === 401) window.dispatchEvent(new Event("signed-out"));
+        throw Error(result.error?.message || "The report could not be prepared.");
+      }
+      const bytes = await response.arrayBuffer();
+      if (reportRequest.current !== request) return;
+      if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw Error("The server did not return a PDF report.");
+      setPreview(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })));
+    } catch (error) { if (reportRequest.current === request) setMessage((error as Error).message); }
+    finally { if (reportRequest.current === request) setBusy(false); }
+  }
   return (
     <>
-      <SemesterNote>
-        Reports use your authoritative academic records. Transcript covers
-        published results across semesters; enrollment and admit card use the
-        selected semester. Admit cards require the university's recorded
-        approval.
-      </SemesterNote>
-      <AdmitCardStatus />
-      <section className="panel">
-        <h2>Download academic reports</h2>
-        <div className="report-list">
-          {[
-            ["transcript", "Transcript"],
-            ["enrollment", "Enrollment"],
-            ["admit-card", "Admit Card"],
-          ].map(([kind, title]) => (
-            <DownloadButton
-              key={kind}
-              path={
-                "/student-services/reports/" +
-                kind +
-                "?semester=" +
-                encodeURIComponent(semester)
-              }
-              filename={kind + ".pdf"}
-            >
-              {title} (PDF)
-            </DownloadButton>
-          ))}
+      <div className="portal-tabs"><span className="active">Reports</span><span>Select Parameters &amp; View</span></div>
+      <form className="portal-form" onSubmit={view}>
+        <div className="portal-form-row"><label htmlFor="student-report-type">Report Type</label>
+          <select id="student-report-type" value={kind} required onChange={(event) => setKind(event.target.value)}><option value="">Select report type</option>{reportTypes.map(([key, title]) => <option value={key} key={key}>{title}</option>)}</select>
         </div>
-      </section>
+        {kind && <>
+          {fullHistory ? <p className="portal-notice">This report includes your published academic history across all semesters.</p> : <div className="portal-form-row"><label htmlFor="student-report-semester">Semester</label>
+            <select id="student-report-semester" value={semester} required onChange={(event) => setSemesterId(event.target.value)}><option value="">Select semester</option>{terms?.semesters.map((term) => <option key={term.id} value={term.id}>{semesterLabel(term)}</option>)}</select>
+          </div>}
+          {kind === "course-gradesheet" && <div className="portal-form-row"><label htmlFor="student-report-course">Course</label>
+            <select id="student-report-course" value={offering} required onChange={(event) => {setOffering(event.target.value); setPreview("");}}><option value="">Select a published course result</option>{records?.semester_results.map((course) => <option value={course.offering} key={course.offering}>{course.code} · {course.title}</option>)}</select>
+          </div>}
+          {kind === "course-gradesheet" && recordsError && <Status error={recordsError} onRetry={retryRecords} />}
+          {kind === "course-gradesheet" && records && !records.semester_results.length && <Status>No published course results are available for this semester.</Status>}
+          {kind === "new-enrollment" && <p className="portal-notice">Shows your pending and approved course requests. Pending courses still require advisor approval.</p>}
+          {kind === "admit-card" && <AdmitCardStatus />}
+          {message && <Status error={message} />}
+          <div className="portal-actions"><button className="primary" disabled={busy || (!fullHistory && !semester) || (kind === "course-gradesheet" && !offering)}>{busy ? "Preparing report…" : "View report"}</button></div>
+        </>}
+      </form>
+      {preview && <section className="report-preview"><h2>{reportTitle}</h2><div className="portal-actions"><DownloadButton path={reportPath} filename={reportKind + ".pdf"}>Download PDF</DownloadButton><button type="button" onClick={() => {frame.current?.contentWindow?.focus(); frame.current?.contentWindow?.print();}}>Print report</button><a href={preview} target="_blank" rel="noreferrer">Open PDF in a new tab</a></div><iframe ref={frame} src={preview} title={reportTitle + " PDF preview"} /></section>}
       <RecordsModule moduleKey="reports" />
     </>
   );
@@ -462,6 +504,7 @@ function AdmitCardStatus() {
 
 type Material = {
   id: number;
+  offering: number;
   code: string;
   title: string;
   kind: string;
@@ -469,6 +512,10 @@ type Material = {
   filename: string | null;
   has_file: boolean;
   url: string | null;
+  semester: string;
+  course_name: string;
+  section: string;
+  credits: number;
 };
 function LessonPlan() {
   const semester = useSemesterId(),
@@ -476,12 +523,10 @@ function LessonPlan() {
   const { data, error, retry } = useLoad<Material[]>(
     "/student-services/materials?semester=" + encodeURIComponent(semester),
   );
+  const { data: courseData } = useLoad<{ semester: { name: string }; courses: { offering: number; code: string; title: string; credits: number; section: string; status: string }[] }>("/student-courses?semester=" + encodeURIComponent(semester));
   if (!data) return <Status error={error} onRetry={retry} />;
-  const materials = data.filter((material) =>
-    (material.code + " " + material.title + " " + material.kind)
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const offeredCourses = courseData?.courses.filter((course) => course.status === "Approved").map((course) => ({...course, semester: courseData.semester.name})) ?? [...new Map(data.map((material) => [material.offering, {offering: material.offering, code: material.code, title: material.course_name, credits: material.credits, section: material.section, semester: material.semester}])).values()];
+  const courses = offeredCourses.filter((course) => (course.code + " " + course.title + " " + data.filter((material) => material.offering === course.offering).map((material) => material.title + " " + material.kind).join(" ")).toLowerCase().includes(search.toLowerCase()));
   return (
     <>
       <SemesterNote>
@@ -497,41 +542,18 @@ function LessonPlan() {
           placeholder="Course, title or material type"
         />
       </label>
-      {!materials.length && (
+      {!courses.length && (
         <Status>
-          {data.length
+          {offeredCourses.length
             ? "No materials match your search."
             : "No lesson materials have been shared for your registered courses this semester."}
         </Status>
       )}
-      <div className="student-service-grid">
-        {materials.map((material) => (
-          <section className="panel material-card" key={material.id}>
-            <span className="status-pill">
-              {material.code} · {material.kind || "Material"}
-            </span>
-            <h2>{material.title}</h2>
-            <p className="muted">
-              {material.created_at
-                ? "Shared " + material.created_at.slice(0, 10)
-                : "Shared by your course teacher"}
-            </p>
-            {material.has_file && (
-              <DownloadButton
-                path={"/student-services/materials/" + material.id + "/file"}
-                filename={material.filename || "course-material.pdf"}
-              >
-                Download {material.filename || "material"}
-              </DownloadButton>
-            )}
-            {material.url && (
-              <a href={material.url} target="_blank" rel="noreferrer">
-                Open course resource ↗
-              </a>
-            )}
-          </section>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Course lesson plans"><table className="classic-table"><thead><tr><th>Session</th><th>Course Code</th><th>Course Name</th><th>Section Name</th><th>Credit</th><th>Lesson Plan / Materials</th></tr></thead><tbody>
+        {courses.map((course) => (
+          <tr key={course.offering}><td>{course.semester}</td><td>{course.code}</td><td>{course.title}</td><td>{course.section}</td><td>{course.credits}</td><td>{data.some((material) => material.offering === course.offering) ? data.filter((material) => material.offering === course.offering).map((material) => <div key={material.id}><strong>{material.title}</strong><small>{material.kind || "Material"}{material.created_at ? " · " + material.created_at.slice(0,10) : ""}</small>{material.has_file && <DownloadButton path={"/student-services/materials/" + material.id + "/file"} filename={material.filename || "course-material.pdf"}>Download PDF</DownloadButton>}{material.url && <a href={material.url} target="_blank" rel="noreferrer">Open course resource</a>}</div>) : "Awaiting teacher's materials"}</td></tr>
         ))}
-      </div>
+      </tbody></table></div>
     </>
   );
 }
@@ -545,6 +567,9 @@ type Evaluation = {
   closes_at: string;
   submitted: boolean;
   open: boolean;
+  semester: string;
+  section: string;
+  credits: number;
 };
 function EvaluationForm({
   evaluation,
@@ -594,9 +619,9 @@ function EvaluationForm({
               ["teacher_rating", "Teacher feedback"],
               ["course_rating", "Course feedback"],
             ].map(([key, title]) => (
-              <label key={key}>
-                {title}
-                <select name={key} required defaultValue="">
+              <div key={key}>
+                <label htmlFor={"evaluation-" + evaluation.id + "-" + key}>{title}</label>
+                <select id={"evaluation-" + evaluation.id + "-" + key} name={key} required defaultValue="">
                   <option value="">Choose a rating</option>
                   {[
                     [1, "Very unsatisfied"],
@@ -610,7 +635,7 @@ function EvaluationForm({
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
             ))}
           </div>
           <label>
@@ -632,6 +657,7 @@ function EvaluationForm({
 }
 function Evaluations() {
   const semester = useSemesterId();
+  const [selected, setSelected] = useState<number | null>(null);
   const { data, error, retry } = useLoad<Evaluation[]>(
     "/student-portal/evaluations" +
       (semester ? "?semester=" + encodeURIComponent(semester) : ""),
@@ -639,6 +665,7 @@ function Evaluations() {
   if (!data) return <Status error={error} onRetry={retry} />;
   return (
     <>
+      <SemesterControls showType={false} />
       <SemesterNote>
         Evaluation forms become available when the university opens a feedback
         period for your approved courses.
@@ -649,7 +676,8 @@ function Evaluations() {
           semester.
         </Status>
       )}
-      {data.map((evaluation) => (
+      {!!data.length && <div className="table-scroll" tabIndex={0} role="region" aria-label="Course evaluations"><table className="classic-table"><thead><tr><th>Session</th><th>Course Code</th><th>Course Name</th><th>Section</th><th>Teacher</th><th>Status</th><th>Evaluation</th></tr></thead><tbody>{data.map((evaluation) => <tr key={evaluation.id}><td>{evaluation.semester}</td><td>{evaluation.course}</td><td>{evaluation.course_name}</td><td>{evaluation.section}</td><td>{evaluation.instructor}</td><td>{evaluation.submitted ? "Submitted" : evaluation.open ? "Open" : "Closed"}</td><td>{evaluation.submitted ? "Completed" : evaluation.open ? <button type="button" onClick={() => setSelected(selected === evaluation.id ? null : evaluation.id)}>{selected === evaluation.id ? "Close form" : "Evaluate"}</button> : "Unavailable"}</td></tr>)}</tbody></table></div>}
+      {data.filter((evaluation) => evaluation.id === selected).map((evaluation) => (
         <EvaluationForm
           key={evaluation.id}
           evaluation={evaluation}
@@ -711,7 +739,7 @@ export function ProfileRequests() {
         Contact the helpdesk for changes to your student ID, name, program or
         other institutional records.
       </p>
-      <form onSubmit={submit}>
+      <form className="portal-form" onSubmit={submit}>
         <div className="formgrid">
           <label>
             Information to correct
@@ -747,7 +775,8 @@ export function ProfileRequests() {
         {message && (
           <Status error={failed ? message : undefined}>{message}</Status>
         )}
-        <button className="primary" disabled={busy}>
+        {data?.some((request) => request.status === "Pending") && <p className="portal-notice">Your current correction request is awaiting university review. Its status appears below.</p>}
+        <button className="primary" disabled={busy || Boolean(data?.some((request) => request.status === "Pending"))}>
           {busy ? "Submitting…" : "Submit correction request"}
         </button>
       </form>
@@ -757,71 +786,50 @@ export function ProfileRequests() {
       ) : !data.length ? (
         <Status>No correction requests submitted.</Status>
       ) : (
-        <div className="record-list">
+        <div className="table-scroll"><table className="classic-table"><thead><tr><th>Request</th><th>Submitted</th><th>Requested Correction</th><th>Reason</th><th>Status</th><th>University Response</th></tr></thead><tbody>
           {data.map((request) => (
-            <article key={request.id}>
-              <div className="record-heading">
-                <strong>Request #{request.id}</strong>
-                <span className="status-pill">{request.status}</span>
-              </div>
-              <dl>
-                {Object.entries(request.changes).map(([key, value]) => (
-                  <div key={key}>
-                    <dt>{profileRequestFields[key] ?? key}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p>{request.reason}</p>
-              {request.review_note && (
-                <p>
-                  <b>Review:</b> {request.review_note}
-                </p>
-              )}
-            </article>
+            <tr key={request.id}><td>#{request.id}</td><td>{request.created_at.slice(0,10)}</td><td>{Object.entries(request.changes).map(([key, value]) => <p key={key}><strong>{profileRequestFields[key] ?? key}:</strong> {value}</p>)}</td><td>{request.reason}</td><td>{request.status}</td><td>{request.review_note || "Awaiting review"}</td></tr>
           ))}
-        </div>
+        </tbody></table></div>
       )}
     </section>
   );
 }
 
 function UniversityEmail() {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [failed, setFailed] = useState(false);
   const { data, error, retry } = useLoad<{
     address: string | null;
     status: string;
     recovery_url: string | null;
     instructions: string | null;
     configured: boolean;
+    recovery_requests: { id: number; description: string; status: string; created_at: string; replies: { id: number; author: string; message: string; created_at: string }[] }[];
   }>("/student-portal/email");
+  async function requestRecovery(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const form = event.currentTarget;
+    setBusy(true); setMessage(""); setFailed(false);
+    try {
+      const response = await api<{ message: string }>("/student-portal/email/recovery", "POST", { reason: new FormData(form).get("reason") });
+      setMessage(response.data.message); form.reset(); retry();
+    } catch (error) { setFailed(true); setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  }
   if (!data) return <Status error={error} onRetry={retry} />;
+  const pending = data.recovery_requests.some((request) => ["Open", "In progress"].includes(request.status));
   return (
-    <section className="panel">
-      <h2>Institutional email account</h2>
-      <dl>
-        <div>
-          <dt>Assigned address</dt>
-          <dd>{data.address || "No university email has been assigned."}</dd>
-        </div>
-        <div>
-          <dt>Account status</dt>
-          <dd>{data.status}</dd>
-        </div>
-      </dl>
-      <h3>Account recovery</h3>
-      <p>
-        {data.instructions ||
-          "The university has not published email recovery instructions yet. Contact the helpdesk for assistance."}
-      </p>
-      {data.recovery_url && (
-        <p>
-          <a href={data.recovery_url} target="_blank" rel="noreferrer">
-            Open approved recovery service ↗
-          </a>
-        </p>
-      )}
-      <a href="#/student/helpdesk">Contact university helpdesk →</a>
-    </section>
+    <>
+      <h2>Student Email Account Information</h2>
+      <fieldset><legend>Your Email Account Details</legend><dl className="portal-details"><div><dt>Email Address</dt><dd>{data.address || "No university email has been assigned."}</dd></div><div><dt>Account Status</dt><dd>{data.status}</dd></div></dl>
+        <div className="portal-notice"><strong>Login and recovery instructions</strong><p>{data.instructions || "Contact university support for your university email account."}</p>{data.recovery_url && /^https:\/\//i.test(data.recovery_url) && <a href={data.recovery_url} target="_blank" rel="noreferrer">Open university recovery service</a>}</div>
+      </fieldset>
+      <fieldset><legend>Password Assistance</legend><h3>Send Recovery Request to University Support</h3><p>Explain the issue with your institutional email. University support will reply through your ticket.</p>
+        <form className="portal-form" onSubmit={requestRecovery}><label>Reason for recovery request<textarea name="reason" required maxLength={2000} rows={4} placeholder="Describe the sign-in or recovery issue. Do not include your password." disabled={busy || pending} /></label>{message && <Status error={failed ? message : undefined}>{message}</Status>}{pending && <p className="portal-notice">A recovery request is already open. Follow the status and staff replies below.</p>}<button className="primary" disabled={busy || pending}>{busy ? "Sending request…" : "Send Recovery Request"}</button></form>
+      </fieldset>
+      <h3>Recovery Request Status</h3>
+      {!data.recovery_requests.length ? <Status>No recovery requests submitted.</Status> : <div className="table-scroll" tabIndex={0} role="region" aria-label="Email recovery requests"><table className="classic-table"><thead><tr><th>Ticket</th><th>Requested</th><th>Issue</th><th>Status</th><th>University Reply</th></tr></thead><tbody>{data.recovery_requests.map((request) => <tr key={request.id}><td>#{request.id}</td><td>{request.created_at.slice(0,10)}</td><td>{request.description}</td><td>{request.status}</td><td>{request.replies.length ? request.replies.map((reply) => <div key={reply.id}><strong>{reply.author}</strong><p>{reply.message}</p><small>{reply.created_at.slice(0,16)}</small></div>) : "Awaiting response"}</td></tr>)}</tbody></table></div>}
+      <p><a href="#/student/helpdesk">Open helpdesk for follow-up messages</a></p>
+    </>
   );
 }
 
@@ -845,8 +853,9 @@ type AdvisingData = {
   history: Record<string, string>[];
 };
 function Advising() {
+  const semester = useSemesterId();
   const { data, error, retry } = useLoad<AdvisingData>(
-    "/student-portal/advising",
+    "/student-portal/advising?semester=" + encodeURIComponent(semester),
   );
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
@@ -1223,7 +1232,7 @@ function Graduation() {
   );
 }
 
-export default function StudentPortal({ moduleKey }: { moduleKey: string }) {
+export default function StudentPortal({ moduleKey, embedded = false }: { moduleKey: string; embedded?: boolean }) {
   const module = studentModules.find((item) => item.key === moduleKey);
   const title =
     module?.title ?? (moduleKey === "settings" ? "Settings" : "Notifications");
@@ -1238,6 +1247,8 @@ export default function StudentPortal({ moduleKey }: { moduleKey: string }) {
       <UniversityEmail />
     ) : moduleKey === "advising" ? (
       <Advising />
+    ) : moduleKey === "thesis" ? (
+      <ThesisWorkspace student />
     ) : moduleKey === "digital-id" ? (
       <DigitalId />
     ) : moduleKey === "graduation" ? (
@@ -1249,8 +1260,7 @@ export default function StudentPortal({ moduleKey }: { moduleKey: string }) {
     );
   return (
     <>
-      <h1>{title}</h1>
-      {module && <p className="page-description">{module.description}</p>}
+      {!embedded && <><a className="student-back-link" href="#/services">← Campus Services</a><h1>{title}</h1>{module && <p className="page-description">{module.description}</p>}</>}
       {page}
     </>
   );

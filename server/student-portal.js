@@ -2,6 +2,7 @@ import { Router } from "express";
 import { pool, transaction } from "./db.js";
 import { fail } from "./security.js";
 import { isIsoDate } from "./validation.js";
+import { visibleSemesters, selectSemester } from "./semesters.js";
 
 export const studentPortal = Router();
 const read = async (db, sql, values = []) => (await db.execute(sql, values))[0];
@@ -214,7 +215,7 @@ studentPortal.get("/evaluations", async (req, res) => {
       : number(req.query.semester);
   const data = await read(
     pool,
-    "SELECT p.id,p.offering,c.code course,c.name course_name,u.name instructor,p.opens_at,p.closes_at,EXISTS(SELECT 1 FROM course_evaluation_responses e WHERE e.period_id=p.id AND e.student=?) submitted,(NOW() BETWEEN p.opens_at AND p.closes_at) AS `open` FROM course_evaluation_periods p JOIN offerings o ON o.id=p.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher WHERE EXISTS(SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved') AND (? IS NULL OR o.term=?) ORDER BY p.closes_at DESC",
+    "SELECT p.id,p.offering,c.code course,c.name course_name,c.credits,o.section,s.name semester,u.name instructor,p.opens_at,p.closes_at,EXISTS(SELECT 1 FROM course_evaluation_responses e WHERE e.period_id=p.id AND e.student=?) submitted,(NOW() BETWEEN p.opens_at AND p.closes_at) AS `open` FROM course_evaluation_periods p JOIN offerings o ON o.id=p.offering JOIN courses c ON c.id=o.course JOIN semesters s ON s.id=o.term JOIN users u ON u.id=o.teacher WHERE EXISTS(SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved') AND (? IS NULL OR o.term=?) ORDER BY p.closes_at DESC",
     [req.user.id, req.user.id, semester, semester],
   );
   res.json({ data });
@@ -276,6 +277,8 @@ studentPortal.get("/email", async (req, res) => {
     pool,
     "SELECT recovery_url,instructions FROM university_email_policy WHERE id=1",
   );
+  const recoveryRequests = await read(pool, "SELECT id,description,status,created_at,updated_at FROM support_tickets WHERE student=? AND category='Technical' AND subject='University email recovery' ORDER BY id DESC LIMIT 50", [req.user.id]);
+  const replies = await read(pool, "SELECT r.id,r.ticket,r.message,r.created_at,u.name author FROM support_replies r JOIN support_tickets t ON t.id=r.ticket JOIN users u ON u.id=r.author WHERE t.student=? AND t.category='Technical' AND t.subject='University email recovery' ORDER BY r.id", [req.user.id]);
   res.json({
     data: {
       address: account?.address ?? null,
@@ -285,13 +288,44 @@ studentPortal.get("/email", async (req, res) => {
         policy?.instructions ??
         "University email provisioning and recovery instructions have not been configured. Contact university administration through Helpdesk.",
       configured: Boolean(account && policy),
+      recovery_requests: recoveryRequests.map((request) => ({ ...request, replies: replies.filter((reply) => reply.ticket === request.id) })),
     },
   });
+});
+
+studentPortal.post("/email/recovery", async (req, res) => {
+  role(req, "STUDENT");
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !["reason", "semester"].includes(key)))
+    invalid("Use the email recovery request form.");
+  const reason = text(body.reason, 2000);
+  const requestedSemester = body.semester === undefined || body.semester === "" ? null : number(body.semester);
+  const ticket = await locked(async (db) => {
+    await ownStudent(db, req);
+    const [permission] = await read(db, "SELECT permission_name FROM role_permissions WHERE role_name='STUDENT' AND permission_name='support_ticket'");
+    if (!permission) fail(403, "FORBIDDEN", "Your account is not authorized to open support requests.");
+    const semesters = await visibleSemesters(db, req.user);
+    if (requestedSemester !== null && !semesters.some((semester) => semester.id === requestedSemester))
+      fail(404, "NOT_FOUND", "Choose a semester from your study plan.");
+    const semester = selectSemester(semesters, requestedSemester ?? undefined);
+    const [open] = await read(db, "SELECT id FROM support_tickets WHERE student=? AND category='Technical' AND subject='University email recovery' AND status IN ('Open','In progress') LIMIT 1", [req.user.id]);
+    if (open) fail(409, "RECOVERY_PENDING", "Your email recovery request is already awaiting a response. Follow ticket #" + open.id + " below.");
+    const [account] = await read(db, "SELECT address FROM university_email_accounts WHERE student=?", [req.user.id]);
+    const [created] = await db.execute("INSERT INTO support_tickets(student,category,subject,description,semester_id) VALUES(?,'Technical','University email recovery',?,?)", [req.user.id, "University email: " + (account?.address || "Not assigned") + "\nRecovery request: " + reason, semester?.id ?? null]);
+    await audit(db, req, "EMAIL_RECOVERY_REQUEST", "support_tickets", created.insertId);
+    const admins = await read(db, "SELECT id FROM users WHERE role='ADMIN' AND active=1");
+    for (const admin of admins) await notify(db, admin.id, "A student requested university email recovery. Review support ticket #" + created.insertId + ".");
+    return created.insertId;
+  });
+  res.status(201).json({ data: { id: ticket, message: "Recovery request sent to university support. Follow the ticket status and reply below." } });
 });
 
 studentPortal.get("/advising", async (req, res) => {
   role(req, "STUDENT", "ADVISOR", "ADMIN");
   const student = req.user.role === "STUDENT";
+  const term = student && req.query.semester
+    ? selectSemester(await visibleSemesters(pool, req.user), req.query.semester)
+    : null;
   const [advisor] = student
     ? await read(
         pool,
@@ -301,9 +335,9 @@ studentPortal.get("/advising", async (req, res) => {
     : [];
   const meetings = await read(
     pool,
-    `SELECT m.*,u.name student_name,a.name advisor_name FROM advising_meetings m JOIN users u ON u.id=m.student JOIN users a ON a.id=m.advisor WHERE ${student ? "m.student=?" : req.user.role === "ADMIN" ? "1=1" : "m.advisor=? AND EXISTS(SELECT 1 FROM advising v WHERE v.student=m.student AND v.advisor=?)"} ORDER BY m.requested_at DESC LIMIT 200`,
+    `SELECT m.*,u.name student_name,a.name advisor_name FROM advising_meetings m JOIN users u ON u.id=m.student JOIN users a ON a.id=m.advisor WHERE ${student ? "m.student=?" : req.user.role === "ADMIN" ? "1=1" : "m.advisor=? AND EXISTS(SELECT 1 FROM advising v WHERE v.student=m.student AND v.advisor=?)"}${term ? " AND m.requested_at>=? AND m.requested_at<DATE_ADD(CAST(? AS DATE),INTERVAL 1 DAY)" : ""} ORDER BY m.requested_at DESC LIMIT 200`,
     student
-      ? [req.user.id]
+      ? term ? [req.user.id, term.starts_on, term.ends_on] : [req.user.id]
       : req.user.role === "ADMIN"
         ? []
         : [req.user.id, req.user.id],
@@ -311,8 +345,8 @@ studentPortal.get("/advising", async (req, res) => {
   const approvals = student
     ? await read(
         pool,
-        "SELECT c.code,t.code semester,o.section,r.status FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term WHERE r.student=? ORDER BY t.starts_on DESC,c.code",
-        [req.user.id],
+        `SELECT c.code,t.name semester,o.section,r.status FROM registrations r JOIN offerings o ON o.id=r.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term WHERE r.student=?${term ? " AND o.term=?" : ""} ORDER BY t.starts_on DESC,c.code`,
+        term ? [req.user.id, term.id] : [req.user.id],
       )
     : [];
   const history = student

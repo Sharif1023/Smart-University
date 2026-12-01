@@ -3,9 +3,9 @@ import { pool } from "./db.js";
 try {
   await pool.query("SELECT 1");
   const [[schema]] = await pool.query(
-    "SELECT COUNT(*) AS ready FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','schema_migrations','profile_update_requests','course_evaluation_periods','course_evaluation_responses','advising_meetings','university_email_accounts','university_email_policy','program_curricula','curriculum_requirements','protected_material_files','student_service_policy','student_identity_references','admit_card_permissions')",
+    "SELECT COUNT(*) AS ready FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','schema_migrations','profile_update_requests','course_evaluation_periods','course_evaluation_responses','advising_meetings','university_email_accounts','university_email_policy','program_curricula','curriculum_requirements','protected_material_files','student_service_policy','student_identity_references','admit_card_permissions','study_plan_semesters','registration_details')",
   );
-  if (Number(schema.ready) !== 14)
+  if (Number(schema.ready) !== 16)
     throw Error(
       "Database schema is not initialized. Run `npm.cmd run db:setup` first.",
     );

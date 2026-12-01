@@ -4,9 +4,13 @@ import StudentPortal, {
   ProfileRequests,
   StudentDirectory,
   studentNavigation,
+  studentModules,
   VerifyStudentId,
 } from "./StudentPortal";
+import { StudentHome, StudentSemester, StudentResults, StudentPayments, StudentSettings } from "./StudentWorkspace";
 import PortalManagement from "./PortalManagement";
+import StudentShell from "./StudentShell";
+import StudentProfile from "./StudentProfile";
 import {
   useState,
   useEffect,
@@ -30,6 +34,7 @@ import {
   setSemesterId,
 } from "./shared";
 import "./style.css";
+import "./student-portal.css";
 const DEMO_PASSWORD = "CampusDemo2026!";
 const demoAccounts = [
   { role: "ADMIN", label: "Admin", email: "admin@campus.test" },
@@ -315,6 +320,7 @@ type SemesterOption = {
   name: string;
   starts_on: string;
   ends_on: string;
+  semester_number?: number;
 };
 function SemesterPicker() {
   const semesterId = useSemesterId();
@@ -341,7 +347,7 @@ function SemesterPicker() {
       >
         {data.semesters.map((semester) => (
           <option key={semester.id} value={semester.id}>
-            {semester.name} · {semester.code}
+            {semester.semester_number ? "Semester " + semester.semester_number : semester.name + " · " + semester.code}{semester.id === data.current ? " (Current)" : ""}
           </option>
         ))}
       </select>
@@ -749,7 +755,7 @@ function App() {
     );
   const nav: Record<string, string> =
     user.role === "STUDENT"
-      ? { ...studentNavigation, services: "All student services" }
+      ? studentNavigation
       : {
           overview: "Overview",
           services: "Campus services",
@@ -759,14 +765,24 @@ function App() {
               )
             : {}),
           ...serviceLinks(user.role),
-          ...(["ADMIN", "ADVISOR", "TEACHER"].includes(user.role)
-            ? { "portal-management": "Student portal management" }
+          ...(["ADMIN", "ADVISOR", "TEACHER", "THESIS_SUPERVISOR"].includes(user.role)
+            ? { "portal-management": user.role === "THESIS_SUPERVISOR" ? "Thesis supervision" : "Student portal management" }
             : {}),
           profile: "My profile",
           security: "Account security",
         };
+  const semesterPages = new Set(["semester", "courses", "enrollment", "attendance", "class-routine", "exam-routine", "lessons"]);
+  const studentPage = path.split("/")[1];
+  const studentAllowed = Object.hasOwn(nav, path) || path === "security" || path === "student/registration" || path === "student/notifications" || studentModules.some((module) => path === "student/" + module.key);
+  const studentActive = path === "overview" || path === "profile" ? path : path === "security" || path === "student/settings" ? "student/settings" : semesterPages.has(studentPage) ? "student/semester" : ["results", "accounts"].includes(studentPage) ? path : "services";
+  const currentTitle = nav[path] || (user.role === "STUDENT" ? studentModules.find((module) => module.key === studentPage)?.title || (path === "security" ? "Account security" : path === "student/notifications" ? "Notifications" : "Campus services") : "Page");
+  const searchItems: [string, string][] = user.role === "STUDENT" ? Object.entries({...nav, ...Object.fromEntries(studentModules.map((module) => ["student/" + module.key, module.title])), "student/notifications": "Notifications", security: "Account security"}) : Object.entries(nav);
+  if (user.role === "STUDENT") return <StudentShell user={user} path={path} semesterPicker={<SemesterPicker />} search={<CommandPalette items={[...searchItems, ["student/registration", "Edit Registration"]]} />} signOut={async () => { try { await api("/auth/logout", "POST"); reset(); } catch (cause) { error((cause as Error).message); } }}>
+    {err && <Status error={err} />}
+    {!studentAllowed ? <><h1>Page unavailable</h1><a href="#/overview">Return home</a></> : path === "overview" ? <StudentHome user={user} /> : path === "services" ? <StudentDirectory /> : path === "profile" || path === "student/registration" ? <StudentProfile key={path} logout={reset} registration={path === "student/registration"} /> : path === "security" ? <Password logout={reset} /> : semesterPages.has(studentPage) ? <StudentSemester key={path} tab={({enrollment:"enroll",attendance:"attendance","class-routine":"routine","exam-routine":"exams",lessons:"materials"} as Record<string,string>)[studentPage] || "courses"} /> : studentPage === "results" ? <StudentResults /> : studentPage === "accounts" ? <StudentPayments /> : studentPage === "settings" ? <StudentSettings /> : <StudentPortal key={path} moduleKey={studentPage} />}
+  </StudentShell>;
   return (
-    <div className="shell">
+    <div className={"shell" + (user.role === "STUDENT" ? " student-shell" : "")}>
       <a
         className="skip-link"
         href="#main-content"
@@ -796,7 +812,7 @@ function App() {
           {Object.entries(nav).map(([k, v]) => (
             <a
               key={k}
-              aria-current={path === k ? "page" : undefined}
+              aria-current={(user.role === "STUDENT" ? studentActive === k : path === k) ? "page" : undefined}
               href={"#/" + k}
             >
               {v}
@@ -816,9 +832,9 @@ function App() {
             Menu
           </button>
           <span>
-            Workspace / <b>{nav[path] || "Page"}</b>
+            {user.role === "STUDENT" ? "Student portal" : "Workspace"} / <b>{currentTitle}</b>
           </span>
-          <CommandPalette items={Object.entries(nav)} />
+          <CommandPalette items={searchItems} />
           <SemesterPicker />
           <div>
             <strong>{user.name}</strong>
@@ -838,17 +854,17 @@ function App() {
         </div>
         <article id="main-content" tabIndex={-1}>
           {err && <Status error={err} />}{" "}
-          {!Object.hasOwn(nav, path) ? (
+          {!(user.role === "STUDENT" ? studentAllowed : Object.hasOwn(nav, path)) ? (
             <>
               <h1>Page unavailable</h1>
               <a href="#/overview">Return to overview</a>
             </>
           ) : path === "overview" ? (
-            <Dashboard user={user} />
+            user.role === "STUDENT" ? <StudentHome user={user} /> : <Dashboard user={user} />
           ) : user.role === "STUDENT" && path === "services" ? (
             <StudentDirectory />
           ) : user.role === "STUDENT" && path.startsWith("student/") ? (
-            <StudentPortal key={path} moduleKey={path.split("/")[1]} />
+            semesterPages.has(studentPage) ? <StudentSemester key={path} tab={({enrollment:"enroll",attendance:"attendance","class-routine":"routine","exam-routine":"exams",lessons:"materials"} as Record<string,string>)[studentPage] || "courses"} /> : studentPage === "results" ? <StudentResults /> : studentPage === "accounts" ? <StudentPayments /> : studentPage === "settings" ? <StudentSettings /> : <StudentPortal key={path} moduleKey={studentPage} />
           ) : path === "portal-management" ? (
             <PortalManagement user={user} />
           ) : path === "services" || path.startsWith("services/") ? (

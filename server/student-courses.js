@@ -21,7 +21,7 @@ studentCourses.use((req, _res, next) => {
 });
 
 async function loadState(db, user, requestedSemester) {
-  const [student] = await read(db, "SELECT s.*,pr.active program_active,p.credit_limit FROM students s JOIN programs pr ON pr.id=s.program_id LEFT JOIN program_rules p ON p.program=s.program_id WHERE s.user_id=?", [user.id]);
+  const [student] = await read(db, "SELECT s.*,u.active student_active,pr.active program_active,p.credit_limit FROM students s JOIN users u ON u.id=s.user_id JOIN programs pr ON pr.id=s.program_id LEFT JOIN program_rules p ON p.program=s.program_id WHERE s.user_id=?", [user.id]);
   if (!student) fail(404, "NOT_FOUND", "Your student record is unavailable.");
   const semesters = await read(db, "SELECT t.id,t.code,t.name,p.semester_number,t.starts_on,t.ends_on,t.active FROM study_plan_semesters p JOIN semesters t ON t.id=p.term WHERE p.program=? AND p.batch=? ORDER BY p.semester_number", [student.program_id,student.batch]);
   if (!semesters.length) fail(409, "STUDY_PLAN_REQUIRED", "Your semester plan has not been assigned. Contact university administration.");
@@ -39,10 +39,10 @@ async function loadState(db, user, requestedSemester) {
 
 function restriction(state, offer) {
   const {student,semester,registrations,prerequisites,routine} = state;
-  if (student.status !== "ACTIVE") return "Enrollment is available for active students only.";
+  if (student.status !== "ACTIVE" || !student.student_active) return "Enrollment is available for active students only.";
   if (!student.program_active) return "Your program is not currently accepting course enrollment.";
   if (!offer.course_active || !offer.teacher_active || offer.section_status === "Closed") return "This course section is not currently available.";
-  if (registrations.some((r) => r.term === semester.id && r.course === offer.course && active(r))) return "You are already enrolled in this course for the selected semester.";
+  if (registrations.some((r) => r.term === semester.id && r.course === offer.course && active(r))) return "This course already has an enrollment or a request awaiting advisor approval for the selected semester.";
   if (registrations.some((r) => r.offering === offer.id && r.has_grades)) return "A recorded result already belongs to this attempt. Choose a later semester to repeat the course.";
   if (Number(offer.enrolled) >= Number(offer.capacity)) return "This section is full. Choose another section if available.";
   if (student.credit_limit == null) return "Your program's semester credit limit has not been configured.";
@@ -55,6 +55,29 @@ function restriction(state, offer) {
   const conflict = selectedTimes.some((selected) => routine.some((other) => other.offering !== offer.id && registered.has(other.offering) && selected.starts_on <= other.ends_on && selected.ends_on >= other.starts_on && selected.weekday === other.weekday && selected.start_time < other.end_time && selected.end_time > other.start_time));
   if (conflict) return "This section overlaps another class in your timetable.";
   return null;
+}
+
+// Advisor review rechecks the same plan, repeat, prerequisite, credit and seat
+// rules as the student request, excluding only the request being reviewed.
+export async function planCourseRequestCheck(db, studentId, offeringId, request = null) {
+  const [mapped] = await read(db, "SELECT 1 present FROM students s JOIN offerings o ON o.id=? JOIN study_plan_semesters p ON p.program=s.program_id AND p.batch=s.batch AND p.term=o.term WHERE s.user_id=?", [offeringId,studentId]);
+  if (!mapped) return {mapped:false};
+  const [offering] = await read(db,"SELECT term FROM offerings WHERE id=?",[offeringId]);
+  const state = await loadState(db,{id:studentId},offering.term);
+  const offer = state.offers.find((row) => row.id === offeringId);
+  if (!offer) return {mapped:true,reason:"This course is unavailable for the student's program and batch."};
+  if (request) {
+    const current = state.registrations.find((row) => row.id === request.id && row.offering === offeringId);
+    if (!current || current.status !== "Pending") return {mapped:true,reason:"Only a pending enrollment request can be reviewed."};
+    if (current.has_grades) return {mapped:true,reason:"A recorded grade belongs to this attempt. Its academic history must be preserved."};
+    state.registrations = state.registrations.filter((row) => row.id !== request.id);
+  }
+  const course = courseView(state,offer), attempt = request?.attempt_type ?? "Regular";
+  const allowed = {Regular:course.can_enroll,Retake:course.can_retake,Recourse:course.can_recourse}[attempt];
+  if (!allowed) return {mapped:true,reason:course.reason ?? "The requested course attempt is no longer academically eligible."};
+  const previous = attempt === "Retake" ? course.retake_registration : attempt === "Recourse" ? course.previous_registration : null;
+  if (request && (request.previous_reg ?? null) !== previous) return {mapped:true,reason:"The earlier course attempt no longer matches this request. Cancel it and submit the appropriate repeat request."};
+  return {mapped:true,reason:null};
 }
 
 function courseView(state, offer) {
@@ -75,6 +98,7 @@ function courseView(state, offer) {
     previous_result:previousResult,
     drop_reason:registration && active(registration) && registration.has_grades ? "A recorded grade belongs to this attempt, so it cannot be dropped." : null,
     previous_registration:prior[0]?.id ?? null,
+    retake_registration:official?.id ?? null,
   };
 }
 
@@ -85,38 +109,65 @@ const locked = (fn) => transaction(async (db) => {
 });
 async function event(db,user,registration,state,comment) {
   await db.execute("INSERT INTO registration_events(reg,actor,state,comment_text) VALUES(?,?,?,?)",[registration,user.id,state,comment]);
-  await db.execute("INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,?,?,?)",[user.id,state === "Approved" ? "STUDENT_ENROLLMENT" : "STUDENT_COURSE_DROP","registrations",registration]);
+  await db.execute("INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,?,?,?)",[user.id,state === "Pending" ? "STUDENT_ENROLLMENT_REQUEST" : "STUDENT_COURSE_DROP","registrations",registration]);
 }
 
 studentCourses.get("/",async (req,res) => {
   const state = await loadState(pool,req.user,req.query.semester);
   const courses = state.offers.map((offer) => courseView(state,offer));
-  const enrolled = courses.filter((course) => ["Approved","Pending"].includes(course.status));
-  res.json({data:{semester:state.semester,courses,summary:{available:courses.filter((course) => course.can_enroll || course.can_retake || course.can_recourse).length,enrolled:enrolled.length,credits:enrolled.reduce((sum,course) => sum+course.credits,0),credit_limit:state.student.credit_limit}}});
+  const enrolled = courses.filter((course) => course.status === "Approved"), pending = courses.filter((course) => course.status === "Pending");
+  res.json({data:{semester:state.semester,courses,summary:{available:courses.filter((course) => course.can_enroll || course.can_retake || course.can_recourse).length,enrolled:enrolled.length,credits:enrolled.reduce((sum,course) => sum+course.credits,0),pending:pending.length,pending_credits:pending.reduce((sum,course) => sum+course.credits,0),credit_limit:state.student.credit_limit}}});
 });
 
-studentCourses.post("/enroll",async (req,res) => {
-  const body = bodyFor(req.body,["offering","attempt_type"]),offeringId=id(body.offering),attempt=body.attempt_type;
+const courseSelection = (value) => {
+  const body = bodyFor(value,["offering","attempt_type"]),offeringId=id(body.offering),attempt=body.attempt_type;
   if (!["Regular","Retake","Recourse"].includes(attempt)) fail(422,"INVALID_INPUT","Choose Enroll, Retake or Recourse for this course.");
-  const result = await locked(async (db) => {
+  return {offeringId,attempt};
+};
+
+async function requestCourse(db,user,offeringId,attempt,semesterId=null) {
     const [offering] = await read(db,"SELECT term FROM offerings WHERE id=?",[offeringId]);
     if (!offering) fail(404,"NOT_FOUND","This course offering is unavailable.");
-    const state = await loadState(db,req.user,offering.term),offer=state.offers.find((candidate) => candidate.id === offeringId);
+    if (semesterId !== null && offering.term !== semesterId) fail(422,"SEMESTER_MISMATCH","Select courses from the chosen semester only.");
+    const state = await loadState(db,user,offering.term),offer=state.offers.find((candidate) => candidate.id === offeringId);
     if (!offer) fail(404,"NOT_FOUND","This course offering is unavailable for your program and batch.");
     const course = courseView(state,offer);
     const allowed = {Regular:course.can_enroll,Retake:course.can_retake,Recourse:course.can_recourse}[attempt];
     if (!allowed) fail(409,"ENROLLMENT_UNAVAILABLE",course.reason ?? (attempt === "Retake" ? "Retake requires a previous published failed result." : attempt === "Recourse" ? "Recourse requires a previous course attempt." : "Choose the appropriate repeat action for this previously taken course."));
     let registration = course.registration_id;
-    if (registration) await db.execute("UPDATE registrations SET status='Approved' WHERE id=? AND student=?",[registration,req.user.id]);
+    if (registration) await db.execute("UPDATE registrations SET status='Pending' WHERE id=? AND student=?",[registration,user.id]);
     else {
-      const [created] = await db.execute("INSERT INTO registrations(student,offering,status) VALUES(?,?,'Approved')",[req.user.id,offeringId]);
+      const [created] = await db.execute("INSERT INTO registrations(student,offering,status) VALUES(?,?,'Pending')",[user.id,offeringId]);
       registration=created.insertId;
     }
-    await db.execute("INSERT INTO registration_details(reg,attempt_type,previous_reg) VALUES(?,?,?) ON DUPLICATE KEY UPDATE attempt_type=VALUES(attempt_type),previous_reg=VALUES(previous_reg)",[registration,attempt,attempt === "Regular" ? null : course.previous_registration]);
-    await event(db,req.user,registration,"Approved",attempt+" self-service enrollment");
-    return {registration_id:registration,status:"Approved",message:attempt === "Regular" ? "Course enrolled successfully." : attempt+" enrolled successfully."};
-  });
+    await db.execute("INSERT INTO registration_details(reg,attempt_type,previous_reg) VALUES(?,?,?) ON DUPLICATE KEY UPDATE attempt_type=VALUES(attempt_type),previous_reg=VALUES(previous_reg)",[registration,attempt,attempt === "Regular" ? null : attempt === "Retake" ? course.retake_registration : course.previous_registration]);
+    await event(db,user,registration,"Pending",attempt+" enrollment requested; awaiting advisor approval");
+    await db.execute("INSERT INTO notifications(recipient,message) SELECT a.advisor,? FROM advising a JOIN users u ON u.id=a.advisor AND u.active=1 LEFT JOIN notification_preferences p ON p.user_id=a.advisor WHERE a.student=? AND COALESCE(p.academic,1)=1",[offer.code+" · "+attempt+" enrollment request awaits your review",user.id]);
+    return {registration_id:registration,offering:offeringId,attempt_type:attempt,status:"Pending"};
+}
+
+studentCourses.post("/enroll",async (req,res) => {
+  const {offeringId,attempt} = courseSelection(req.body);
+  const result = await locked((db) => requestCourse(db,req.user,offeringId,attempt));
+  result.message="Request sent to your advisor. The course will appear in My Courses after approval.";
   res.json({data:result});
+});
+
+studentCourses.post("/enroll-batch",async (req,res) => {
+  const body=bodyFor(req.body,["semester","selected"]),semester=id(body.semester);
+  if (!Array.isArray(body.selected) || !body.selected.length || body.selected.length>24)
+    fail(422,"INVALID_INPUT","Select between 1 and 24 courses before submitting enrollment.");
+  const selected=body.selected.map(courseSelection);
+  if (new Set(selected.map((course) => course.offeringId)).size!==selected.length)
+    fail(422,"DUPLICATE_SELECTION","Select each course section once.");
+  const requests=await locked(async (db) => {
+    await loadState(db,req.user,semester);
+    const completed=[];
+    for (const {offeringId,attempt} of selected)
+      completed.push(await requestCourse(db,req.user,offeringId,attempt,semester));
+    return completed;
+  });
+  res.json({data:{status:"Pending",requests,message:`${requests.length} course request${requests.length===1 ? "" : "s"} sent to your advisor. Courses appear in My Courses after approval.`}});
 });
 
 studentCourses.post("/:registration/drop",async (req,res) => {
@@ -129,8 +180,9 @@ studentCourses.post("/:registration/drop",async (req,res) => {
     if (!active(registration)) fail(409,"DROP_UNAVAILABLE","Only an enrolled or pending course can be dropped.");
     if (registration.has_grades) fail(409,"GRADE_RECORDED","This attempt has a recorded grade and must remain in your academic history.");
     await db.execute("UPDATE registrations SET status='Dropped' WHERE id=? AND student=?",[registrationId,req.user.id]);
-    await event(db,req.user,registrationId,"Dropped","Student self-service course drop");
-    return {registration_id:registrationId,status:"Dropped",message:"Course dropped. Your earlier academic history has been preserved."};
+    const pending = registration.status === "Pending";
+    await event(db,req.user,registrationId,"Dropped",pending ? "Student cancelled pending enrollment request" : "Student self-service course drop");
+    return {registration_id:registrationId,status:"Dropped",message:pending ? "Enrollment request cancelled." : "Course dropped. Your earlier academic history has been preserved."};
   });
   res.json({data:result});
 });

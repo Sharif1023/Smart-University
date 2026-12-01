@@ -12,6 +12,10 @@ import { catalogRouter } from "./catalog.js";
 import { isSupportedProfileImage } from "./validation.js";
 import { studentPortal } from "./student-portal.js";
 import { studentServices, publicStudentIdentity } from "./student-services.js";
+import { studentCourses } from "./student-courses.js";
+import { studentThesis } from "./student-thesis.js";
+import { readBlob, writeBlob } from "./blob.js";
+import { visibleSemesters, selectSemester } from "./semesters.js";
 const sessionCookie = "campus_session";
 const cookieOptions = {
   httpOnly: true,
@@ -23,7 +27,7 @@ const dummyHash = "0".repeat(32) + "." + "0".repeat(128);
 const app = express();
 app.disable("x-powered-by");
 app.use(
-  helmet(),
+  helmet({ contentSecurityPolicy: { directives: { frameSrc: ["'self'", "blob:"] } } }),
   (req, res, next) => {
     req.requestId = randomUUID();
     res.setHeader("X-Request-ID", req.requestId);
@@ -178,13 +182,18 @@ api.get("/profile", async (req, res) => {
 api.get("/profile/photo", async (req, res) => {
   if (req.user.role !== "STUDENT")
     fail(404, "NOT_FOUND", "Profile photo unavailable.");
-  const [[photo]] = await pool.execute(
-    "SELECT photo_mime,photo_data FROM student_profiles WHERE student=? AND photo_data IS NOT NULL",
-    [req.user.id],
-  );
-  if (!photo) fail(404, "NOT_FOUND", "No profile photo has been uploaded.");
+  const photo = await transaction(async (db) => {
+    const [[metadata]] = await db.execute(
+      "SELECT photo_mime FROM student_profiles WHERE student=? AND photo_data IS NOT NULL",
+      [req.user.id],
+    );
+    if (!metadata) fail(404, "NOT_FOUND", "No profile photo has been uploaded.");
+    const data = await readBlob(db, { table: "student_profiles", column: "photo_data", key: "student", id: req.user.id });
+    if (!data) fail(404, "NOT_FOUND", "No profile photo has been uploaded.");
+    return { mime: metadata.photo_mime, data };
+  });
   res.setHeader("Cache-Control", "private, no-store");
-  res.type(photo.photo_mime).send(photo.photo_data);
+  res.type(photo.mime).send(photo.data);
 });
 api.put("/profile", async (req, res) => {
   if (req.user.role !== "STUDENT")
@@ -263,12 +272,13 @@ api.put("/profile", async (req, res) => {
         values.emergency_phone,
       ],
     );
-    if (photoBytes)
+    if (photoBytes) {
       await db.execute(
         "UPDATE student_profiles SET photo_mime=?,photo_data=? WHERE student=?",
-        [upload.mime, photoBytes, req.user.id],
+        [upload.mime, Buffer.alloc(0), req.user.id],
       );
-    else if (body.remove_photo)
+      await writeBlob(db, { table: "student_profiles", column: "photo_data", key: "student", id: req.user.id, data: photoBytes });
+    } else if (body.remove_photo)
       await db.execute(
         "UPDATE student_profiles SET photo_mime=NULL,photo_data=NULL WHERE student=?",
         [req.user.id],
@@ -281,18 +291,8 @@ api.put("/profile", async (req, res) => {
   res.json({ data: { updated: true } });
 });
 api.get("/overview", async (req, res) => {
-  const [terms] = await pool.query(
-    "SELECT id,name,starts_on,ends_on,active FROM semesters ORDER BY starts_on DESC,id DESC",
-  );
-  const today = new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10);
-  const current =
-      terms.find((t) => t.starts_on <= today && t.ends_on >= today) ??
-      terms.find((t) => t.active) ??
-      terms[0],
-    requested = Number(req.query.semester),
-    term =
-      (Number.isInteger(requested) && terms.find((t) => t.id === requested)) ||
-      current;
+  const terms = await visibleSemesters(pool, req.user);
+  const term = selectSemester(terms, req.query.semester);
   const termInfo = term
     ? { name: term.name, starts_on: term.starts_on, ends_on: term.ends_on }
     : null;
@@ -308,6 +308,8 @@ api.get("/overview", async (req, res) => {
 api.use(personal);
 api.use("/student-portal", studentPortal);
 api.use("/student-services", studentServices);
+api.use("/student-courses", studentCourses);
+api.use("/student-thesis", studentThesis);
 api.use("/operations", operations);
 api.use("/catalog", catalogRouter());
 app.use("/api", (req, res) => fail(404, "NOT_FOUND", "Endpoint not found."));

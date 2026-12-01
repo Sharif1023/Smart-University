@@ -104,7 +104,7 @@ export async function records(db, user) {
         )
       : [];
   const routine = await read(
-    `SELECT tt.*,o.term,c.code,o.section,u.name instructor,rm.name room_name,ts.weekday,ts.start_time,ts.end_time FROM timetable tt JOIN time_slots ts ON ts.id=tt.slot JOIN offerings o ON o.id=tt.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher JOIN rooms rm ON rm.id=tt.room WHERE ${admin ? "1=1" : student ? "tt.published=1 AND EXISTS (SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved')" : teacher ? "tt.published=1 AND o.teacher=?" : "tt.published=1"} ORDER BY tt.slot`,
+    `SELECT tt.*,o.term,c.code,c.name course_name,c.credits,o.kind,o.section,u.name instructor,rm.name room_name,ts.weekday,ts.start_time,ts.end_time FROM timetable tt JOIN time_slots ts ON ts.id=tt.slot JOIN offerings o ON o.id=tt.offering JOIN courses c ON c.id=o.course JOIN users u ON u.id=o.teacher JOIN rooms rm ON rm.id=tt.room WHERE ${admin ? "1=1" : student ? "tt.published=1 AND EXISTS (SELECT 1 FROM registrations r WHERE r.offering=o.id AND r.student=? AND r.status='Approved')" : teacher ? "tt.published=1 AND o.teacher=?" : "tt.published=1"} ORDER BY tt.slot`,
     student || teacher ? [id] : [],
   );
   const requirements = await read(

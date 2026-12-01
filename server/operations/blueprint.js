@@ -1,6 +1,7 @@
 import { fail } from "../security.js";
 import { today, score } from "./records.js";
 import { isIsoDate } from "../validation.js";
+import { writeBlob } from "../blob.js";
 const bad = (m) => fail(422, "WORKFLOW_RULE", m);
 export const extraForms = [
   [
@@ -503,7 +504,7 @@ export async function supplement(db, d, u) {
       d.loans.map((l) => l.id),
     ),
     examSchedules: await read(
-      `SELECT x.*,o.section,o.term term_id,c.code,c.name course_name,t.code semester,rm.name room_name FROM exam_schedules x JOIN offerings o ON o.id=x.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term JOIN rooms rm ON rm.id=x.room WHERE ${admin ? "1=1" : u.role === "STUDENT" ? "x.state='Published' AND EXISTS(SELECT 1 FROM registrations r WHERE r.offering=x.offering AND r.student=? AND r.status='Approved')" : u.role === "TEACHER" ? "o.teacher=?" : "x.state='Published'"} ORDER BY x.exam_date,x.starts_at`,
+      `SELECT x.*,o.section,o.kind,o.term term_id,c.code,c.name course_name,c.credits,t.code semester,teacher.name instructor,rm.name room_name FROM exam_schedules x JOIN offerings o ON o.id=x.offering JOIN courses c ON c.id=o.course JOIN semesters t ON t.id=o.term JOIN users teacher ON teacher.id=o.teacher JOIN rooms rm ON rm.id=x.room WHERE ${admin ? "1=1" : u.role === "STUDENT" ? "x.state='Published' AND EXISTS(SELECT 1 FROM registrations r WHERE r.offering=x.offering AND r.student=? AND r.status='Approved')" : u.role === "TEACHER" ? "o.teacher=?" : "x.state='Published'"} ORDER BY x.exam_date,x.starts_at`,
       ["STUDENT", "TEACHER"].includes(u.role) ? [u.id] : [],
     ),
     corrections: await read(
@@ -761,7 +762,7 @@ export function extraOptions(d, u, semesterId = null) {
       ),
       (r) => r.code + " · " + r.semester + " / " + r.section,
     ),
-    examTypes: choices(["Midterm", "Final", "Quiz", "Practical", "Viva"]),
+    examTypes: choices(["Midterm", "Final", "Lab", "Quiz", "Practical", "Viva"]),
     examDrafts: opts(
       e.examSchedules.filter(
         (x) =>
@@ -931,7 +932,7 @@ export function addTables(groups, table, d, u) {
     };
   groups.Notifications = {
     tables: [
-      table("My notifications", "message seen created", e.notifications),
+      table("My notifications", "id message seen created", e.notifications),
     ],
     forms: [],
   };
@@ -1011,7 +1012,7 @@ export function addTables(groups, table, d, u) {
   add(
     "Routine",
     "Exam schedule",
-    "code course_name semester title exam_type exam_date starts_at ends_at room_name state",
+    "code course_name credits kind semester section instructor title exam_type exam_date starts_at ends_at room_name state",
     e.examSchedules,
   );
   add(
@@ -1464,14 +1465,14 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
     case "notice_state":
       if (b.ends < b.starts) bad("End date precedes start.");
       await q(
-        "INSERT INTO notice_details(notice,state,starts,ends,filename,document) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE state=VALUES(state),starts=VALUES(starts),ends=VALUES(ends),filename=COALESCE(VALUES(filename),filename),document=COALESCE(VALUES(document),document)",
+        "INSERT INTO notice_details(notice,state,starts,ends,filename) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE state=VALUES(state),starts=VALUES(starts),ends=VALUES(ends),filename=COALESCE(VALUES(filename),filename)",
         b.notice,
         b.state,
         b.starts,
         b.ends,
         b.document?.name ?? null,
-        b.document ? Buffer.from(b.document.data, "base64") : null,
       );
+      if (b.document) await writeBlob(db, { table: "notice_details", column: "document", key: "notice", id: b.notice, data: Buffer.from(b.document.data, "base64") });
       break;
     case "acknowledge":
       await q(

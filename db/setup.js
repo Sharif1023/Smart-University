@@ -37,6 +37,8 @@ try {
     "-- @campus-section base-schema",
     "-- @campus-section schema-updates",
     "-- @campus-section demo-seed",
+    "-- @campus-section student-demo",
+    "-- @campus-section main-features-demo",
   ];
   const positions = markers.map((marker) => {
     const first = source.indexOf(marker);
@@ -46,12 +48,14 @@ try {
       );
     return first;
   });
-  if (!(positions[0] < positions[1] && positions[1] < positions[2]))
+  if (!positions.every((position,index) => index === 0 || positions[index-1] < position))
     throw Error("smart-university.sql setup sections are out of order.");
   const preamble = source.slice(0, positions[0]);
   const schema = source.slice(positions[0], positions[1]);
   const updates = source.slice(positions[1], positions[2]);
-  const seed = source.slice(positions[2]);
+  const seed = source.slice(positions[2], positions[3]);
+  const studentDemo = source.slice(positions[3],positions[4]);
+  const mainFeaturesDemo = source.slice(positions[4]);
   const demoPassword = process.env.DEMO_PASSWORD;
   let demoPasswordHash;
   if (!schemaOnly && !localStart && demoPassword) {
@@ -99,6 +103,28 @@ try {
       demoPasswordHash ?? null,
     ]);
     await runSql(connection, seed);
+  }
+  // The current local student release is independent of the historical demo seed.
+  // Upgrading an existing local demo applies this transaction once, preserving old users/data.
+  if (!schemaOnly) {
+    const [[release]] = await connection.query(
+      "SELECT EXISTS(SELECT 1 FROM release_seeds WHERE version='student-demo-100-eight-v1') applied,EXISTS(SELECT 1 FROM users WHERE email='student@campus.test') demo_account",
+    );
+    if (!release.applied && release.demo_account) {
+      if (!demoPasswordHash && demoPassword) {
+        if (demoPassword.length < 12 || demoPassword.length > 256)
+          throw Error("DEMO_PASSWORD must be 12–256 characters before seeding the local demo.");
+        demoPasswordHash = await hashPassword(demoPassword);
+      }
+      await connection.execute("SET @campus_demo_password_hash=?", [demoPasswordHash ?? null]);
+      console.log("Preparing the 100-student, eight-semester local demonstration …");
+      await runSql(connection, studentDemo);
+    }
+    const [[mainRelease]] = await connection.query("SELECT EXISTS(SELECT 1 FROM release_seeds WHERE version='student-main-features-demo-v1') applied,EXISTS(SELECT 1 FROM release_seeds WHERE version='student-demo-100-eight-v1') student_demo");
+    if (!mainRelease.applied && mainRelease.student_demo) {
+      console.log("Preparing student thesis and advisor approval examples …");
+      await runSql(connection, mainFeaturesDemo);
+    }
   }
   console.log(
     !applySeed

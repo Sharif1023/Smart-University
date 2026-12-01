@@ -1,6 +1,6 @@
 # Smart University ERP — Local Student Portal
 
-React + Vite, Express ও MySQL/MariaDB দিয়ে তৈরি লোকাল ERP। Student Portal-এর প্রয়োজনীয় সোর্স ও সেটআপ রাখা হয়েছে। SP18 Thesis Management ও advanced/AI/career workflows বর্তমান সংস্করণে বন্ধ।
+React + Vite, Express ও MySQL/MariaDB দিয়ে তৈরি লোকাল ERP। Student Portal-এর মূল ২০টি সেবা, প্রয়োজনীয় সোর্স ও লোকাল সেটআপ রাখা হয়েছে। Thesis Management-এ topic, supervisor, PDF submission ও feedback আছে। Advanced/AI/career workflows বর্তমান সংস্করণের বাইরে।
 
 ## লোকালি চালানো
 
@@ -12,7 +12,7 @@ React + Vite, Express ও MySQL/MariaDB দিয়ে তৈরি লোকা�
    ```
 
 3. `START-WINDOWS.cmd` ডাবল-ক্লিক করুন। এটি build করে, প্রয়োজনীয় schema প্রস্তুত করে এবং browser খোলে। Window খোলা রাখুন; বন্ধ করতে Ctrl+C চাপুন।
-4. নতুন database-এ প্রথমবার demo data যোগ হবে। বিদ্যমান account থাকলে পরের launch-এ demo data আবার যোগ হবে না।
+4. নতুন database-এ প্রথমবার demo data যোগ হবে। নতুন ৮-সেমিস্টারের demo release প্রথমবার চালালে বিদ্যমান database-এও নতুন sample dataset একবার যোগ হবে; একই version পরের launch-এ আবার যোগ হবে না। আগের account ও academic history থাকবে।
 
 আগের `.env` ও database থাকলে সেগুলোই ব্যবহার হবে। নতুন কম্পিউটারে launcher প্রথমবার MySQL connection চাইবে এবং local database/account তৈরি করবে। নিজে configure করলে `.env.example` থেকে `.env` বানিয়ে `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` ঠিক করুন। Port default 4000; launcher যে ঠিকানা দেখায় সেটিই খুলুন।
 
@@ -33,6 +33,24 @@ npm.cmd start
 
 পুরোনো data রেখে upgrade-এর জন্য schema-only command ব্যবহার করুন। Demo seed হলো উদাহরণ data; প্রয়োজন ছাড়া ব্যবহৃত database-এ সেটি পুনরায় চালাবেন না। নতুন schema পরিবর্তন হলে আগের applied migration block/checksum পরিবর্তন না করে নতুন version যোগ করতে হবে।
 
+## সহজ Student Portal ও ৮ সেমিস্টার
+
+Student Portal-এ উপরে **Home, Edit Profile, Edit Registration, Email, All Services** আছে। পরিচয় অংশে নিজের ছবি, নাম, department, advisor ও student ID দেখা যায়। পাশের Academic services থেকে Enrollment, My Courses, Student Accounts, Evaluation, Lesson Plan, Attendance, Routine, Results ও Reports সরাসরি খোলা যায়। Campus & support-এ বাকি সেবা আছে; মোবাইলে Student services বোতাম থেকে মেনু খুলুন।
+
+পেজের semester selector থেকে **Semester 1–8** নির্বাচন করা যায়; Current, Completed, Upcoming দিয়ে তালিকা ছোট করা যায়। কোর্স, attendance, routine, exams, results, bills ও প্রযোজ্য history সেই semester অনুযায়ী দেখাবে। CGPA ও completed credits cumulative থাকবে।
+
+**Enrollment → Select semester → Select courses & enroll** থেকে checkbox দিয়ে এক বা একাধিক course এবং Regular, Retake বা Recourse নির্বাচন করে একসঙ্গে অনুরোধ পাঠানো যায়। আগের ফেল করা কোর্সের জন্য Retake; আগে পড়া কোর্স আবার নিতে Recourse। কোনো নির্বাচিত কোর্সে সমস্যা হলে পুরো submission বাতিল হয়, যাতে অর্ধেক অনুরোধ জমা না পড়ে। **Pending requests**-এ অপেক্ষার অবস্থা ও **Approved requests**-এ অনুমোদিত কোর্স দেখা যায়; assigned Advisor বা Admin অনুমোদন করলে My Courses-এ আসে। Pending request বাতিল অথবা grade না থাকা enrolled course Drop করা যায়। ৮-সেমিস্টারের local study plan-এ যেকোনো semester নির্বাচন করে অনুরোধ করা যায়; seat, credit load, prerequisite ও timetable conflict যাচাই থাকে। প্রকাশিত বা সংরক্ষিত grade-এর attempt academic history হিসেবে থাকবে।
+
+**Class Routine**-এ weekly time grid ও list view আছে। **Detailed Results**-এ semester result, course-wise assessment breakdown এবং পূর্ণ academic history দেখা যায়। **Reports** থেকে enrollment, semester/full transcript, passed/failed history, payment status, course gradesheet ও অনুমোদিত admit card-এর ধরন বেছে preview, PDF download ও print করা যায়। কেবল নিজের প্রকাশিত result ও যাচাইকৃত payment দেখাবে।
+
+**Edit Profile**-এ personal, address, guardian, photo, password ও correction request আলাদা ট্যাবে আছে। **Edit Registration**-এ academic identity ও admission information দেখা যায়। **Email** থেকে recovery request পাঠালে Admin-এর Helpdesk-এ ticket তৈরি হয়; একই পেজে তার reply ও status দেখা যায়।
+
+**Campus Services → Thesis Management** থেকে নির্বাচিত semester-এ topic ও proposal জমা দিন। Admin topic অনুমোদন করে supervisor দিলে একই পেজে PDF জমা দেওয়া ও supervisor-এর feedback দেখা যাবে। Supervisor শুধু নিজের assigned thesis-এর submission দেখতে ও feedback দিতে পারবেন।
+
+এই dataset-এ **১০০জন নতুন demo student**, **১০০টি course**, এবং ৮ সেমিস্টারজুড়ে সম্পর্কযুক্ত academic/financial/library/helpdesk/material/notice/advising/evaluation records আছে। মূল ফিচারের নতুন sample release-এ ১০০টি thesis example এবং advisor approval-এর জন্য pending course request আছে। Thesis example-এ draft, submitted ও supervisor-assigned অবস্থার নমুনা আছে। Semester 1–4-এ published pass/fail history, Semester 5-এ চলতি enrollment এবং Semester 6–8-এ course selection-এর উদাহরণ আছে। পুরোনো demo records মুছে ফেলা হয়নি।
+
+নতুন account: `student001@demo.campus.test` থেকে `student100@demo.campus.test`। পরিচিত `student@campus.test` account-ও এই ৮-সেমিস্টারের plan ব্যবহার করে। সব নতুন sample account-এর password নিচের demo password setting অনুযায়ী। নমুনা curriculum/email/evaluation তথ্য demonstration-এর জন্য; university policy হিসেবে দাবি করা হয়নি।
+
 ## Demo login
 
 Default password: **CampusDemo2026!**। `.env`-এ `DEMO_PASSWORD` দিয়ে নতুন database seed করলে সেই password ব্যবহার হবে; আগে তৈরি account-এর password বদলাবে না। সরাসরি SQL import-এ default password প্রযোজ্য।
@@ -45,8 +63,11 @@ Default password: **CampusDemo2026!**। `.env`-এ `DEMO_PASSWORD` দিয়ে
 | Advisor | advisor@campus.test |
 | Accounts Officer | accounts_officer@campus.test |
 | Librarian | librarian@campus.test |
+| Thesis Supervisor | thesis_supervisor@campus.test |
 
 Admin/Advisor/Teacher-এর **Student portal management** থেকে অনুমোদিত profile correction, evaluation period, advising, PDF materials, manual routine, university email, curriculum, admit-card approval ও digital ID settings পরিচালনা করা যায়। প্রকৃত university policy/data দেওয়া না থাকলে সংশ্লিষ্ট পেজে unavailable/pending দেখাবে।
+
+Teacher নিজের assigned course-এর notice দিতে পারবেন। Fee payment Accounts যাচাই করার পরই receipt পাওয়া যায়; admit card-এর জন্য Admin-এর eligibility approval প্রয়োজন। Digital ID চালু করতে Admin-কে institution name, প্রকাশযোগ্য তথ্য ও QR validity নির্ধারণ করতে হবে। University Email-এর demo `.test` address বাস্তব mailbox তৈরি করে না; প্রতিষ্ঠানের HTTPS recovery link ও নির্দেশনা Admin configure করবেন।
 
 ## Backup
 

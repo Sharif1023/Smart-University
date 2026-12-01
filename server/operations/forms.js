@@ -132,7 +132,7 @@ export const actions = {
   notice: form(
     "Notices",
     "Publish notice",
-    "ADMIN",
+    "ADMIN TEACHER",
     "title body:long audience:audiences target:targets",
   ),
   read: form("Notices", "Mark as read", "*", "notice:unread"),
@@ -302,7 +302,7 @@ export function options(d, studentUsers = [], u = {}, semesterId = null) {
       (r) => r.student_name + " · " + r.label + " · BDT " + r.balance,
     ),
     receipts: choices(["Payment", "Waiver"]),
-    audiences: choices([
+    audiences: choices(u.role === "TEACHER" ? ["Offering"] : [
       "All",
       ...roles,
       "Department",
@@ -311,7 +311,7 @@ export function options(d, studentUsers = [], u = {}, semesterId = null) {
       "Semester",
       "Offering",
     ]),
-    targets: [
+    targets: u.role === "TEACHER" ? pick(d.offerings.filter((o) => o.teacher === u.id && (!semesterId || Number(o.term) === Number(semesterId))),offer).map((r) => ({...r,id:"offerings-"+r.id})) : [
       { id: "0", label: "Everyone in selected audience" },
       ...[...studentUsers, ...d.staff].map((r) => ({
         id: "users-" + r.id,

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, Status, useLoad, useSemesterId, type User } from "./shared";
 import type { Workspace } from "./Operations";
+import ThesisWorkspace from "./Thesis";
 
 type Option = {
   id: string | number;
@@ -871,7 +872,7 @@ export default function PortalManagement({ user }: { user: User }) {
     "/operations?semester=" + encodeURIComponent(semester),
   );
   const [section, setSection] = useState(
-    user.role === "TEACHER" ? "Materials" : "Reviews",
+    user.role === "THESIS_SUPERVISOR" ? "Thesis" : user.role === "TEACHER" ? "Materials" : "Reviews",
   );
   const admin = user.role === "ADMIN";
   const assignedSections =
@@ -913,13 +914,14 @@ export default function PortalManagement({ user }: { user: User }) {
         "Email",
         "Digital ID & admit cards",
         "Curricula",
+        "Thesis",
       ]
     : user.role === "ADVISOR"
       ? ["Reviews"]
-      : ["Materials"];
+      : user.role === "THESIS_SUPERVISOR" ? ["Thesis"] : ["Materials"];
   return (
     <>
-      <h1>Student portal management</h1>
+      <h1>{user.role === "THESIS_SUPERVISOR" ? "Thesis supervision" : "Student portal management"}</h1>
       <p className="page-description">
         Maintain shared student service records and review authorized requests.
       </p>
@@ -934,12 +936,13 @@ export default function PortalManagement({ user }: { user: User }) {
           </button>
         ))}
       </div>
-      {!data ? (
+      {section === "Thesis" ? <ThesisWorkspace /> : !data ? (
         <Status error={error} onRetry={retry} />
       ) : (
         <>
           {section === "Reviews" && (
             <>
+              <p><a href="#/services/Registration">Review course enrollment requests →</a></p>
               {admin && <ProfileReview />}
               <MeetingReview />
             </>
