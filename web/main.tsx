@@ -11,6 +11,8 @@ import { StudentHome, StudentSemester, StudentResults, StudentPayments, StudentS
 import PortalManagement from "./PortalManagement";
 import StudentShell from "./StudentShell";
 import StudentProfile from "./StudentProfile";
+import StudentManagement from "./StudentManagement";
+import StaffInbox, { StudentWorkLink } from "./StaffInbox";
 import {
   useState,
   useEffect,
@@ -322,7 +324,7 @@ type SemesterOption = {
   ends_on: string;
   semester_number?: number;
 };
-function SemesterPicker() {
+function SemesterPicker({ staff = false }: { staff?: boolean }) {
   const semesterId = useSemesterId();
   const { data } = useLoad<{
     semesters: SemesterOption[];
@@ -347,7 +349,7 @@ function SemesterPicker() {
       >
         {data.semesters.map((semester) => (
           <option key={semester.id} value={semester.id}>
-            {semester.semester_number ? "Semester " + semester.semester_number : semester.name + " · " + semester.code}{semester.id === data.current ? " (Current)" : ""}
+            {staff ? semester.name + " · " + semester.code : semester.semester_number ? "Semester " + semester.semester_number : semester.name + " · " + semester.code}{semester.id === data.current ? " (Current)" : ""}
           </option>
         ))}
       </select>
@@ -635,6 +637,7 @@ function Dashboard({ user }: { user: User }) {
           </p>
         )}
       </section>
+      {user.role !== "STUDENT" && <StudentWorkLink admin={user.role === "ADMIN"} />}
       <RoleOverview user={user} />
       {!data ? (
         <Status error={error} onRetry={retry} />
@@ -687,11 +690,17 @@ function Dashboard({ user }: { user: User }) {
     </>
   );
 }
+function hashRoute() {
+  const raw = location.hash.slice(2) || "overview", separator = raw.indexOf("?");
+  const pathname = separator < 0 ? raw : raw.slice(0, separator);
+  try { return decodeURIComponent(pathname) + (separator < 0 ? "" : raw.slice(separator)); }
+  catch { return "unavailable"; }
+}
 function App() {
   const [user, setUser] = useState<User | null>(null),
     [loading, setLoading] = useState(true),
     [err, error] = useState(""),
-    [path, setPath] = useState(location.hash.slice(2) || "overview"),
+    [path, setPath] = useState(hashRoute),
     [open, toggle] = useState(false);
   function reset() {
     setUser(null);
@@ -699,7 +708,7 @@ function App() {
   }
   useEffect(() => {
     function navigate() {
-      setPath(location.hash.slice(2) || "overview");
+      setPath(hashRoute());
       toggle(false);
       requestAnimationFrame(() => {
         const heading = document.querySelector<HTMLElement>("article h1");
@@ -758,6 +767,8 @@ function App() {
       ? studentNavigation
       : {
           overview: "Overview",
+          "staff-work": "Student Requests",
+          ...(user.role === "ADMIN" ? {students: "Students"} : {}),
           services: "Campus services",
           ...(user.role === "ADMIN"
             ? Object.fromEntries(
@@ -772,10 +783,12 @@ function App() {
           security: "Account security",
         };
   const semesterPages = new Set(["semester", "courses", "enrollment", "attendance", "class-routine", "exam-routine", "lessons"]);
+  const staffPage = path.split("?")[0];
+  const staffStudent = new URLSearchParams(path.includes("?") ? path.slice(path.indexOf("?") + 1) : "").get("student") ?? undefined;
   const studentPage = path.split("/")[1];
   const studentAllowed = Object.hasOwn(nav, path) || path === "security" || path === "student/registration" || path === "student/notifications" || studentModules.some((module) => path === "student/" + module.key);
   const studentActive = path === "overview" || path === "profile" ? path : path === "security" || path === "student/settings" ? "student/settings" : semesterPages.has(studentPage) ? "student/semester" : ["results", "accounts"].includes(studentPage) ? path : "services";
-  const currentTitle = nav[path] || (user.role === "STUDENT" ? studentModules.find((module) => module.key === studentPage)?.title || (path === "security" ? "Account security" : path === "student/notifications" ? "Notifications" : "Campus services") : "Page");
+  const currentTitle = nav[user.role === "STUDENT" ? path : staffPage] || (user.role === "STUDENT" ? studentModules.find((module) => module.key === studentPage)?.title || (path === "security" ? "Account security" : path === "student/notifications" ? "Notifications" : "Campus services") : "Page");
   const searchItems: [string, string][] = user.role === "STUDENT" ? Object.entries({...nav, ...Object.fromEntries(studentModules.map((module) => ["student/" + module.key, module.title])), "student/notifications": "Notifications", security: "Account security"}) : Object.entries(nav);
   if (user.role === "STUDENT") return <StudentShell user={user} path={path} semesterPicker={<SemesterPicker />} search={<CommandPalette items={[...searchItems, ["student/registration", "Edit Registration"]]} />} signOut={async () => { try { await api("/auth/logout", "POST"); reset(); } catch (cause) { error((cause as Error).message); } }}>
     {err && <Status error={err} />}
@@ -812,7 +825,7 @@ function App() {
           {Object.entries(nav).map(([k, v]) => (
             <a
               key={k}
-              aria-current={(user.role === "STUDENT" ? studentActive === k : path === k) ? "page" : undefined}
+              aria-current={(user.role === "STUDENT" ? studentActive === k : staffPage === k) ? "page" : undefined}
               href={"#/" + k}
             >
               {v}
@@ -835,7 +848,7 @@ function App() {
             {user.role === "STUDENT" ? "Student portal" : "Workspace"} / <b>{currentTitle}</b>
           </span>
           <CommandPalette items={searchItems} />
-          <SemesterPicker />
+          {!["staff-work", "students"].includes(staffPage) && <SemesterPicker staff />}
           <div>
             <strong>{user.name}</strong>
             <button
@@ -854,11 +867,15 @@ function App() {
         </div>
         <article id="main-content" tabIndex={-1}>
           {err && <Status error={err} />}{" "}
-          {!(user.role === "STUDENT" ? studentAllowed : Object.hasOwn(nav, path)) ? (
+          {!(user.role === "STUDENT" ? studentAllowed : Object.hasOwn(nav, staffPage)) ? (
             <>
               <h1>Page unavailable</h1>
               <a href="#/overview">Return to overview</a>
             </>
+          ) : staffPage === "staff-work" ? (
+            <StaffInbox key={staffStudent ?? "all"} user={user} studentId={staffStudent} />
+          ) : staffPage === "students" && user.role === "ADMIN" ? (
+            <StudentManagement key={path} />
           ) : path === "overview" ? (
             user.role === "STUDENT" ? <StudentHome user={user} /> : <Dashboard user={user} />
           ) : user.role === "STUDENT" && path === "services" ? (

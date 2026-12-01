@@ -113,21 +113,21 @@ export const extraForms = [
     "assessment",
     "Teaching",
     "Create weighted assessment",
-    "TEACHER",
+    "ADMIN TEACHER",
     "offering:ownedSections title category:categories maximum:money weight:mark due:date",
   ],
   [
     "assessment_mark",
     "Teaching",
     "Enter assessment mark",
-    "TEACHER",
+    "ADMIN TEACHER",
     "assessment:tests reg:unlocked mark:moneyOrZero",
   ],
   [
     "calculate",
     "Teaching",
     "Calculate draft from assessments",
-    "TEACHER",
+    "ADMIN TEACHER",
     "reg:unlocked",
   ],
   [
@@ -597,6 +597,7 @@ export async function supplement(db, d, u) {
   return extra;
 }
 export function extraOptions(d, u, semesterId = null) {
+  const matchesSemester = (value) => !semesterId || Number(value) === Number(semesterId) || (u.role !== "STUDENT" && value == null);
   const e = d.extra,
     opts = (arr, fn) => arr.map((r) => ({ id: r.id, label: fn(r) })),
     choices = (vs) => vs.map((id) => ({ id, label: id })),
@@ -662,7 +663,7 @@ export function extraOptions(d, u, semesterId = null) {
       e.paymentRequests.filter(
         (r) =>
           r.status === "Pending" &&
-          (!semesterId || Number(r.semester_id) === Number(semesterId)),
+          matchesSemester(r.semester_id),
       ),
       (r) =>
         r.student_name +
@@ -705,7 +706,7 @@ export function extraOptions(d, u, semesterId = null) {
       d.loans.filter(
         (l) =>
           l.returned &&
-          (!semesterId || Number(l.semester_id) === Number(semesterId)),
+          matchesSemester(l.semester_id),
       ),
       (l) => l.borrower + " · " + l.title,
     ),
@@ -822,8 +823,8 @@ export function extraOptions(d, u, semesterId = null) {
     pendingDocuments: opts(
       e.documentRequests.filter(
         (x) =>
-          x.status === "Pending" &&
-          (!semesterId || Number(x.semester_id) === Number(semesterId)),
+          ["Pending", "Approved"].includes(x.status) &&
+          matchesSemester(x.semester_id),
       ),
       (x) => x.student_name + " · " + x.document_type,
     ),
@@ -839,7 +840,7 @@ export function extraOptions(d, u, semesterId = null) {
       e.tickets.filter(
         (x) =>
           !["Resolved", "Closed"].includes(x.status) &&
-          (!semesterId || Number(x.semester_id) === Number(semesterId)),
+          matchesSemester(x.semester_id),
       ),
       (x) => "#" + x.id + " · " + x.subject,
     ),
@@ -847,7 +848,7 @@ export function extraOptions(d, u, semesterId = null) {
       e.tickets.filter(
         (x) =>
           !["Resolved", "Closed"].includes(x.status) &&
-          (!semesterId || Number(x.semester_id) === Number(semesterId)),
+          matchesSemester(x.semester_id),
       ),
       (x) => "#" + x.id + " · " + x.subject,
     ),
@@ -869,7 +870,7 @@ export function extraOptions(d, u, semesterId = null) {
       e.reservations.filter(
         (x) =>
           x.status === "Pending" &&
-          (!semesterId || Number(x.semester_id) === Number(semesterId)),
+          matchesSemester(x.semester_id),
       ),
       (x) => x.student_name + " · " + x.title,
     ),
@@ -892,7 +893,7 @@ export function extraOptions(d, u, semesterId = null) {
       e.renewals.filter(
         (x) =>
           x.status === "Pending" &&
-          (!semesterId || Number(x.semester_id) === Number(semesterId)),
+          matchesSemester(x.semester_id),
       ),
       (x) => x.student_name + " · " + x.title,
     ),
@@ -1128,6 +1129,15 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         recipient,
         message,
       );
+  };
+  const notifyRoles = async (roles, message, category = "academic") => {
+    const staff = await q("SELECT id FROM users WHERE active=1 AND role IN (" + roles.map(() => "?").join(",") + ")", ...roles);
+    for (const member of staff) await notify(member.id, message, category);
+  };
+  const notifyTeacher = async (offering, message) => {
+    const [teacher] = await q("SELECT u.id FROM offerings o JOIN users u ON u.id=o.teacher AND u.active=1 AND u.role='TEACHER' WHERE o.id=?", offering);
+    if (teacher) await notify(teacher.id, message);
+    else await notifyRoles(["ADMIN"], message);
   };
   switch (key) {
     case "coauthor":
@@ -1522,6 +1532,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         l.insertId,
         copy.id,
       );
+      await q("UPDATE library_reservations SET status='Fulfilled',reviewed_by=? WHERE book=? AND student=? AND status IN ('Pending','Ready')", u.id, copy.book, b.student);
       break;
     }
     case "fine":
@@ -1866,6 +1877,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         b.requested_status,
         b.reason,
       );
+      await notifyTeacher(reg.offering,"A student attendance correction awaits your review in Student work.");
       break;
     }
     case "attendance_review": {
@@ -1948,6 +1960,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         u.id,
         b.reason,
       );
+      await notifyTeacher(reg.offering,"A student's published result review awaits your response in Student work.");
       break;
     }
     case "grade_review": {
@@ -1990,13 +2003,14 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         b.purpose,
         semesterId,
       );
+      await notifyRoles(["ADMIN"],"A student document request awaits review in Student work.");
       break;
     case "document_review": {
       const [request] = await q(
         "SELECT * FROM student_document_requests WHERE id=? FOR UPDATE",
         b.document_request,
       );
-      if (!request || request.status !== "Pending")
+      if (!request || !["Pending", "Approved"].includes(request.status) || (request.status === "Approved" && !["Ready", "Rejected"].includes(b.decision)))
         bad("This document request has already been reviewed.");
       if (b.response.length > 500)
         bad("Response must be 500 characters or fewer.");
@@ -2028,6 +2042,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         b.description,
         semesterId,
       );
+      await notifyRoles(["ADMIN"],"A new student helpdesk ticket awaits a response in Student work.");
       break;
     case "ticket_reply": {
       const [ticket] = await q(
@@ -2057,6 +2072,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
           ticket.student,
           "A staff member replied to support ticket #" + ticket.id,
         );
+      else await notifyRoles(["ADMIN"],"A student replied to support ticket #"+ticket.id+".");
       break;
     }
     case "ticket_status": {
@@ -2097,6 +2113,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         u.id,
         semesterId,
       );
+      await notifyRoles(["LIBRARIAN","ADMIN"],"A student's library reservation awaits review in Student work.","library");
       break;
     }
     case "cancel_reservation": {
@@ -2180,6 +2197,7 @@ export async function runExtra(db, u, d, key, b, semesterId = null) {
         b.requested_due,
         semesterId,
       );
+      await notifyRoles(["LIBRARIAN","ADMIN"],"A student's library renewal request awaits review in Student work.","library");
       break;
     }
     case "renewal_review": {

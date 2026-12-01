@@ -45,6 +45,8 @@ body:has(.reference-portal) { background: #fff; }
 .reference-portal[data-local-semester=true] .portal-global-semester { display: none; }
 .reference-portal .quick-open { margin-left: auto; padding: 5px 11px; min-height: 33px; font-size: 12px; width: 200px; }
 .portal-mobile-menu { display: none; }
+.reference-portal .portal-refresh { display: inline-flex; align-items: center; gap: 6px; min-height: 33px; padding: 4px 10px; font-size: 12px; }
+.reference-portal .portal-refresh > span:first-child { font-size: 18px; line-height: 1; }
 .portal-body { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 32px; min-height: 440px; }
 .reference-portal .portal-menu { position: static; width: auto; height: auto; min-height: 0; padding: 0; background: transparent; color: #123a3b; border: 0; align-self: start; }
 .reference-portal .portal-menu nav { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; }
@@ -174,6 +176,9 @@ body:has(.reference-portal) { background: #fff; }
   .portal-student-details p { font-size: 12px; }
   .portal-student-number { width: 100%; margin: 0; display: flex; justify-content: flex-end; gap: 8px; font-size: 12px; }
   .portal-utilities { flex-wrap: wrap; gap: 9px; margin-bottom: 20px; }
+  .reference-portal .portal-refresh { min-width: 30px; padding: 4px 7px; }
+  .reference-portal .portal-refresh > span:last-child { display: none; }
+  .reference-portal .portal-mobile-menu { padding-inline: 10px; font-size: 12px; }
   .reference-portal .quick-open { width: auto; max-width: 155px; font-size: 11px; }
   .reference-portal .quick-open kbd { display: none; }
   .reference-portal .semester-picker { gap: 6px; }

@@ -67,6 +67,28 @@ Default password: **CampusDemo2026!**। `.env`-এ `DEMO_PASSWORD` দিয়ে
 
 Admin/Advisor/Teacher-এর **Student portal management** থেকে অনুমোদিত profile correction, evaluation period, advising, PDF materials, manual routine, university email, curriculum, admit-card approval ও digital ID settings পরিচালনা করা যায়। প্রকৃত university policy/data দেওয়া না থাকলে সংশ্লিষ্ট পেজে unavailable/pending দেখাবে।
 
+## সংযুক্ত staff portal ও student management
+
+Admin-এর **Students → Add student** থেকে এক ফর্মে login account, student ID, program/batch, আটটি semester-এর plan, admission, advisor, guardian/address/contact ও photo যোগ করা যায়। পরিচিত program/batch-এর বিদ্যমান plan নির্বাচন করলে সেটিই নতুন student ব্যবহার করবে। Student-এর record খুলে তথ্য, account access, university email, portal password ও admit-card eligibility পরিচালনা করুন; Academic records, Accounts, Library, Requests & advising এবং Thesis ট্যাবে একই shared records দেখা যায়।
+
+প্রতিটি staff portal-এর **Student Requests**-এ নিজের দায়িত্বের কাজ সরাসরি আসে। শুরুতে **All semesters** দেখায়; student ID/name দিয়ে খোঁজা ও semester বেছে নেওয়া যায়। পুরোনো semester-এর record-ও সংশ্লিষ্ট staff workspace থেকে খোলা যায়।
+
+| Student-এর কাজ | কে পরিচালনা করবেন | কোথায় |
+|---|---|---|
+| Enrollment / Retake / Recourse | Assigned Advisor বা Admin | Course enrollment approvals → Approve / Reject |
+| Profile correction | Admin | Profile correction requests |
+| Advising meeting | Assigned Advisor বা Admin | Academic advising meetings |
+| Fee payment submitted | Accounts Officer বা Admin | Student payment verification |
+| Attendance correction / grade review | Assigned Teacher বা Admin | Attendance corrections / Published result review requests |
+| Complaint / email recovery | Admin | Complaints and helpdesk → Reply / Resolve |
+| Document request | Admin | Student document requests → Approve / Mark ready |
+| Book reservation / renewal / return | Librarian বা Admin | Library request categories / Books on loan |
+| Thesis proposal / PDF | Admin, তারপর assigned Supervisor | Supervisor assignment / Submission feedback |
+
+Teacher নিজের course-এর attendance, assessments, draft marks ও material পরিচালনা করবেন। Admin-ও একই যাচাইসহ academic maintenance করতে পারেন। Student-এর course load, prerequisite, seat, timetable, payment verification ও published-result নিয়ম সংশ্লিষ্ট action-এর সময় যাচাই হয়। অনুরোধের সিদ্ধান্ত ও staff-এর পরিবর্তন একই database record-এ সংরক্ষিত হয়; Student Portal-এর **Refresh** দিয়ে সর্বশেষ অবস্থা দেখা যায়।
+
+নতুন program/batch হলে আগে নির্দিষ্ট আটটি semester, academic policy, course offering এবং curriculum প্রস্তুত করুন। Student-এর পুরোনো academic/financial/service history-কে অন্য plan-এ বিচ্ছিন্ন করে এমন পরিবর্তন বন্ধ থাকবে; sign-in বন্ধ করতে account access পরিবর্তন করা যায়।
+
 Teacher নিজের assigned course-এর notice দিতে পারবেন। Fee payment Accounts যাচাই করার পরই receipt পাওয়া যায়; admit card-এর জন্য Admin-এর eligibility approval প্রয়োজন। Digital ID চালু করতে Admin-কে institution name, প্রকাশযোগ্য তথ্য ও QR validity নির্ধারণ করতে হবে। University Email-এর demo `.test` address বাস্তব mailbox তৈরি করে না; প্রতিষ্ঠানের HTTPS recovery link ও নির্দেশনা Admin configure করবেন।
 
 ## Backup

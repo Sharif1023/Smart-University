@@ -71,13 +71,13 @@ export const actions = {
   attendance: form(
     "Teaching",
     "Record or correct attendance",
-    "TEACHER",
+    "ADMIN TEACHER",
     "reg:enrolled day:date present:presence reason:optional",
   ),
   marks: form(
     "Teaching",
     "Save marks",
-    "TEACHER",
+    "ADMIN TEACHER",
     "reg:unlocked assessment:mark exam:mark",
   ),
   publish: form("Teaching", "Publish result", "ADMIN TEACHER", "reg:drafts"),
@@ -90,7 +90,7 @@ export const actions = {
   material: form(
     "Teaching",
     "Share course material",
-    "TEACHER",
+    "ADMIN TEACHER",
     "offering:ownedSections title url:url",
   ),
   fee_type: form(
@@ -236,20 +236,20 @@ export function options(d, studentUsers = [], u = {}, semesterId = null) {
     ),
     facultyUsers: pick(
       d.staff.filter((r) =>
-        ["TEACHER", "ADVISOR", "THESIS_SUPERVISOR"].includes(r.role),
+        ["TEACHER", "ADVISOR", "THESIS_SUPERVISOR"].includes(r.role) && r.active !== 0,
       ),
       name,
     ),
     teachers: pick(
-      d.staff.filter((r) => r.role === "TEACHER"),
+      d.staff.filter((r) => r.role === "TEACHER" && r.active !== 0),
       name,
     ),
     advisors: pick(
-      d.staff.filter((r) => r.role === "ADVISOR"),
+      d.staff.filter((r) => r.role === "ADVISOR" && r.active !== 0),
       name,
     ),
     supervisors: pick(
-      d.staff.filter((r) => r.role === "THESIS_SUPERVISOR"),
+      d.staff.filter((r) => r.role === "THESIS_SUPERVISOR" && r.active !== 0),
       name,
     ),
     statuses: choices([

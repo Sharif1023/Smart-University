@@ -52,7 +52,7 @@ export default function StudentShell({ user, path, children, semesterPicker, sea
         <div className="portal-student-number"><span>Student ID</span><strong>{String(profile?.student_no || "Loading…")}</strong></div>
       </div>
     </header>
-    <div className="portal-utilities"><button className="portal-mobile-menu" aria-expanded={menuOpen} aria-controls="student-service-menu" onClick={() => setMenuOpen((value) => !value)}>{menuOpen ? "Close services" : "Student services"}</button><span className="portal-current-section">Student Portal</span><div className="portal-global-semester">{semesterPicker}</div>{search}</div>
+    <div className="portal-utilities"><button className="portal-mobile-menu" aria-expanded={menuOpen} aria-controls="student-service-menu" onClick={() => setMenuOpen((value) => !value)}>{menuOpen ? "Close services" : "Student services"}</button><span className="portal-current-section">Student Portal</span><div className="portal-global-semester">{semesterPicker}</div><button className="portal-refresh" type="button" aria-label="Refresh student records" onClick={() => window.location.reload()}><span aria-hidden="true">↻</span><span>Refresh</span></button>{search}</div>
     <div className="portal-body">
       <aside className={"portal-menu" + (menuOpen ? " is-open" : "")} id="student-service-menu">
         <nav aria-label="Student services"><h2>Academic services</h2>{links(studyLinks)}<details key={extraActive ? "active" : "other"} open={extraActive || undefined}><summary>Campus & support</summary>{links(serviceLinks)}</details></nav>

@@ -50,15 +50,17 @@ function resolveSemester(semesters, requested) {
   if (!term) fail(409, "SEMESTER_UNAVAILABLE", "Your semester plan is not available yet. Please contact university administration.");
   return term;
 }
-function forSemester(data, semester) {
+function forSemester(data, semester, includeUnassigned = false) {
   const termId = Number(semester.id),
-    hasTerm = (row) =>
-      Number(row.term_id ?? row.term ?? row.semester_id) === termId,
+    hasTerm = (row) => {
+      const term = row.term_id ?? row.term ?? row.semester_id;
+      return Number(term) === termId || (includeUnassigned && term == null);
+    },
     offerings = data.offerings.filter((o) => Number(o.term) === termId),
     offeringIds = new Set(offerings.map((o) => o.id)),
     regs = data.regs.filter((r) => Number(r.term) === termId),
     regIds = new Set(regs.map((r) => r.id)),
-    bills = data.bills.filter((b) => Number(b.term) === termId),
+    bills = data.bills.filter(hasTerm),
     billIds = new Set(bills.map((b) => b.id)),
     theses = data.theses.filter(hasTerm),
     thesisIds = new Set(theses.map((t) => t.id)),
@@ -119,7 +121,7 @@ function forSemester(data, semester) {
   };
 }
 function view(u, allData, i, list, semester) {
-  const d = forSemester(allData, semester);
+  const d = forSemester(allData, semester, u.role !== "STUDENT");
   const groups = {},
     sec = (name, ...tables) => {
       groups[name] = { tables, forms: [] };
@@ -559,7 +561,9 @@ operations.post("/action/:key", async (req, res) => {
     await transaction(async (db) => {
       await db.query("SELECT id FROM workflow_lock WHERE id=1 FOR UPDATE");
       const d = await records(db, req.user);
-      d.catalog.semesters = await visibleSemesters(db, req.user);
+      d.catalog.semesters = req.user.role === "STUDENT" ? await visibleSemesters(db, req.user) : await rows(db,"SELECT * FROM semesters ORDER BY starts_on DESC,id DESC");
+      if (req.body?._semester !== undefined && req.body._semester !== "" && !d.catalog.semesters.some((term) => String(term.id) === String(req.body._semester)))
+        fail(404,"NOT_FOUND","Choose the actual semester of this record.");
       const semester = resolveSemester(
         d.catalog.semesters,
         req.body?._semester,

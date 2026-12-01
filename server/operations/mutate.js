@@ -5,6 +5,7 @@ import { actions, options } from "./forms.js";
 import { isIsoDate, isLocalTime } from "../validation.js";
 import { actionInStudentPortalScope } from "../scope.js";
 import { planCourseRequestCheck } from "../student-courses.js";
+import { hasStudentAcademicHistory } from "../student-records.js";
 export const reject = (msg) => fail(422, "INVALID_INPUT", msg);
 export async function mutate(
   db,
@@ -220,6 +221,12 @@ export async function mutate(
           await run("DELETE FROM sessions WHERE user_id=?", b.account);
         break;
       case "profile": {
+        const [account] = await rows(db, "SELECT id,role,active FROM users WHERE id=? FOR UPDATE", [b.student]);
+        if (!account || account.role !== "STUDENT" || account.active !== 1) reject("Choose an active student account.");
+        const [existing] = await rows(db, "SELECT program_id,batch FROM students WHERE user_id=? FOR UPDATE", [b.student]);
+        if (existing && (existing.program_id !== b.program || existing.batch !== b.batch)) {
+          if (await hasStudentAcademicHistory(db,b.student)) reject("This student has linked academic, financial, library or thesis records. Preserve the existing program and batch.");
+        }
         const clash = await rows(
           db,
           "SELECT user_id FROM students WHERE student_no=? AND user_id<>?",
@@ -244,13 +251,16 @@ export async function mutate(
           b.designation,
         );
         break;
-      case "advise":
+      case "advise": {
+        const [advisor] = await rows(db,"SELECT id FROM users WHERE id=? AND role='ADVISOR' AND active=1 FOR UPDATE",[b.advisor]);
+        if (!advisor) reject("Choose an active academic advisor.");
         await run(
           "INSERT INTO advising VALUES(?,?) ON DUPLICATE KEY UPDATE advisor=VALUES(advisor)",
           b.student,
           b.advisor,
         );
         break;
+      }
       case "prerequisite": {
         const seen = new Set(),
           stack = [b.required_course];
@@ -527,6 +537,7 @@ export async function mutate(
           rate,
           b.loan,
         );
+        await notify(l.student,"Your library book return has been recorded.","library");
         break;
       }
       case "room":
@@ -793,10 +804,11 @@ export async function mutate(
     );
   if (key === "register") {
     const [a] = await execute(
-      "SELECT advisor FROM advising WHERE student=?",
+      "SELECT a.advisor FROM advising a JOIN users u ON u.id=a.advisor AND u.role='ADVISOR' AND u.active=1 WHERE a.student=?",
       u.id,
     );
     if (a) await notify(a.advisor, "Registration request awaits your review");
+    else for (const admin of await execute("SELECT id FROM users WHERE role='ADMIN' AND active=1")) await notify(admin.id,"An unassigned student's registration request awaits Admin review.");
   }
   const audit = await execute(
     "INSERT INTO audit_logs(actor_id,action,resource,record_id) VALUES(?,?,?,?)",

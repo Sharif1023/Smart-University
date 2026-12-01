@@ -7,7 +7,7 @@ export async function visibleSemesters(db, user) {
       [user.id],
     )
     : await db.query(
-      "SELECT t.*,MIN(p.semester_number) semester_number FROM study_plan_semesters p JOIN semesters t ON t.id=p.term GROUP BY t.id ORDER BY semester_number,t.starts_on",
+      "SELECT t.*,MIN(p.semester_number) semester_number FROM semesters t LEFT JOIN study_plan_semesters p ON p.term=t.id GROUP BY t.id ORDER BY (MIN(p.semester_number) IS NULL),semester_number,t.starts_on",
     );
   if (planned.length) return planned;
   const [history] = user.role === "STUDENT"

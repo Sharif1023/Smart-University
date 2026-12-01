@@ -1005,6 +1005,36 @@ CALL apply_campus_main_features_migration()$$
 DROP PROCEDURE apply_campus_main_features_migration$$
 DELIMITER ;
 
+-- Connected student maintenance uses the same validated academic actions as teaching staff.
+DELIMITER $$
+DROP PROCEDURE IF EXISTS apply_campus_connected_workflows_migration$$
+CREATE PROCEDURE apply_campus_connected_workflows_migration()
+BEGIN
+ DECLARE lock_name VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+ DECLARE acquired INT DEFAULT 0;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN
+  ROLLBACK;
+  IF acquired=1 THEN DO RELEASE_LOCK(lock_name); END IF;
+  RESIGNAL;
+ END;
+ SET lock_name=CONCAT('campus-migrate-',LEFT(SHA2(DATABASE(),256),32));
+ SELECT GET_LOCK(lock_name,30) INTO acquired;
+ IF acquired IS NULL OR acquired<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Another database migration is still running.'; END IF;
+ IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-student-connected-workflows.sql' AND checksum<>'f850ab9ba2fe016a910e4637094c23c7fa4b7b843137acd4c74b9ef62593ef63') THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Applied migration checksum differs: 2026-student-connected-workflows.sql';
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM schema_migrations WHERE filename='2026-student-connected-workflows.sql') THEN
+  START TRANSACTION;
+  INSERT IGNORE INTO role_permissions(role_name,permission_name) VALUES('ADMIN','attendance'),('ADMIN','marks'),('ADMIN','assessment'),('ADMIN','assessment_mark'),('ADMIN','calculate'),('ADMIN','material');
+  INSERT INTO schema_migrations(filename,checksum) VALUES('2026-student-connected-workflows.sql','f850ab9ba2fe016a910e4637094c23c7fa4b7b843137acd4c74b9ef62593ef63');
+  COMMIT;
+ END IF;
+ DO RELEASE_LOCK(lock_name);
+END$$
+CALL apply_campus_connected_workflows_migration()$$
+DROP PROCEDURE apply_campus_connected_workflows_migration$$
+DELIMITER ;
+
 -- @campus-section demo-seed
 -- 4. Shared demo seed
 -- =====================================================================

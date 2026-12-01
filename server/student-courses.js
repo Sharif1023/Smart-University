@@ -142,14 +142,16 @@ async function requestCourse(db,user,offeringId,attempt,semesterId=null) {
     }
     await db.execute("INSERT INTO registration_details(reg,attempt_type,previous_reg) VALUES(?,?,?) ON DUPLICATE KEY UPDATE attempt_type=VALUES(attempt_type),previous_reg=VALUES(previous_reg)",[registration,attempt,attempt === "Regular" ? null : attempt === "Retake" ? course.retake_registration : course.previous_registration]);
     await event(db,user,registration,"Pending",attempt+" enrollment requested; awaiting advisor approval");
-    await db.execute("INSERT INTO notifications(recipient,message) SELECT a.advisor,? FROM advising a JOIN users u ON u.id=a.advisor AND u.active=1 LEFT JOIN notification_preferences p ON p.user_id=a.advisor WHERE a.student=? AND COALESCE(p.academic,1)=1",[offer.code+" · "+attempt+" enrollment request awaits your review",user.id]);
+    const [assigned] = await read(db,"SELECT a.advisor FROM advising a JOIN users u ON u.id=a.advisor AND u.role='ADVISOR' AND u.active=1 WHERE a.student=?",[user.id]);
+    if (assigned) await db.execute("INSERT INTO notifications(recipient,message) SELECT u.id,? FROM users u LEFT JOIN notification_preferences p ON p.user_id=u.id WHERE u.id=? AND COALESCE(p.academic,1)=1",[offer.code+" · "+attempt+" enrollment request awaits your review",assigned.advisor]);
+    else await db.execute("INSERT INTO notifications(recipient,message) SELECT u.id,? FROM users u LEFT JOIN notification_preferences p ON p.user_id=u.id WHERE u.role='ADMIN' AND u.active=1 AND COALESCE(p.academic,1)=1",[offer.code+" enrollment request needs approval; this student has no active advisor."]);
     return {registration_id:registration,offering:offeringId,attempt_type:attempt,status:"Pending"};
 }
 
 studentCourses.post("/enroll",async (req,res) => {
   const {offeringId,attempt} = courseSelection(req.body);
   const result = await locked((db) => requestCourse(db,req.user,offeringId,attempt));
-  result.message="Request sent to your advisor. The course will appear in My Courses after approval.";
+  result.message="Request submitted for academic approval. The course will appear in My Courses after approval.";
   res.json({data:result});
 });
 
@@ -167,7 +169,7 @@ studentCourses.post("/enroll-batch",async (req,res) => {
       completed.push(await requestCourse(db,req.user,offeringId,attempt,semester));
     return completed;
   });
-  res.json({data:{status:"Pending",requests,message:`${requests.length} course request${requests.length===1 ? "" : "s"} sent to your advisor. Courses appear in My Courses after approval.`}});
+  res.json({data:{status:"Pending",requests,message:`${requests.length} course request${requests.length===1 ? "" : "s"} submitted for academic approval. Courses appear in My Courses after approval.`}});
 });
 
 studentCourses.post("/:registration/drop",async (req,res) => {

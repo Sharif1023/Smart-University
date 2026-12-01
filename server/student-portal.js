@@ -91,7 +91,7 @@ studentPortal.get("/profile-requests", async (req, res) => {
   res.json({
     data: data.map(({ changes_json, ...r }) => ({
       ...r,
-      changes: JSON.parse(changes_json),
+      changes: typeof changes_json === "string" ? JSON.parse(changes_json) : changes_json,
     })),
   });
 });
@@ -173,7 +173,7 @@ studentPortal.post("/profile-requests/:id/decision", async (req, res) => {
         [request.student],
       );
       for (const [key, value] of Object.entries(
-        JSON.parse(request.changes_json),
+        typeof request.changes_json === "string" ? JSON.parse(request.changes_json) : request.changes_json,
       )) {
         if (!["date_of_birth", "guardian_name", "guardian_phone"].includes(key))
           fail(
