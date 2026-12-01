@@ -1,5 +1,5 @@
 import app from "./app.js";
-import { pool } from "./db.js";
+import { pool } from "./core/database.js";
 try {
   await pool.query("SELECT 1");
   const [[schema]] = await pool.query(

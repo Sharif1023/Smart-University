@@ -1,16 +1,37 @@
 import { readFile } from "node:fs/promises";
-import { pool } from "../server/db.js";
-import { hashPassword } from "../server/security.js";
+import { pool } from "../server/core/database.js";
+import { hashPassword } from "../server/core/security.js";
 import { parseSqlStatements } from "./sql-statements.js";
 
-// The same SQL file supports direct import and every launcher/setup mode.
-async function runSql(connection, source) {
+// The same schema/seed files support direct import and every launcher/setup mode.
+async function readSqlSections(scriptFile, names) {
+  const source = await readFile(new URL(`./${scriptFile}`, import.meta.url), "utf8");
+  const positions = names.map((name) => {
+    const marker = `-- @campus-section ${name}`;
+    const first = source.indexOf(marker);
+    if (first < 0 || source.indexOf(marker, first + marker.length) >= 0)
+      throw Error(`${scriptFile} must contain each setup section marker exactly once.`);
+    return first;
+  });
+  if (!positions.every((position, index) => index === 0 || positions[index - 1] < position))
+    throw Error(`${scriptFile} setup sections are out of order.`);
+  return {
+    preamble: { source: source.slice(0, positions[0]), scriptFile, statementOffset: 0 },
+    sections: positions.map((position, index) => ({
+      source: source.slice(position, positions[index + 1] ?? source.length),
+      scriptFile,
+      statementOffset: parseSqlStatements(source.slice(0, position)).length,
+    })),
+  };
+}
+
+async function runSql(connection, { source, scriptFile, statementOffset }) {
   for (const [index, statement] of parseSqlStatements(source).entries()) {
     try {
       await connection.query(statement);
     } catch (error) {
-      error.scriptFile = "smart-university.sql";
-      error.statementNumber = index + 1;
+      error.scriptFile = scriptFile;
+      error.statementNumber = statementOffset + index + 1;
       throw error;
     }
   }
@@ -29,33 +50,12 @@ try {
   const schemaOnly = args.includes("--schema-only");
   const seedOnly = args.includes("--seed-only");
   const localStart = args.includes("--local-start");
-  const source = await readFile(
-    new URL("./smart-university.sql", import.meta.url),
-    "utf8",
-  );
-  const markers = [
-    "-- @campus-section base-schema",
-    "-- @campus-section schema-updates",
-    "-- @campus-section demo-seed",
-    "-- @campus-section student-demo",
-    "-- @campus-section main-features-demo",
-  ];
-  const positions = markers.map((marker) => {
-    const first = source.indexOf(marker);
-    if (first < 0 || source.indexOf(marker, first + marker.length) >= 0)
-      throw Error(
-        "smart-university.sql must contain each setup section marker exactly once.",
-      );
-    return first;
-  });
-  if (!positions.every((position,index) => index === 0 || positions[index-1] < position))
-    throw Error("smart-university.sql setup sections are out of order.");
-  const preamble = source.slice(0, positions[0]);
-  const schema = source.slice(positions[0], positions[1]);
-  const updates = source.slice(positions[1], positions[2]);
-  const seed = source.slice(positions[2], positions[3]);
-  const studentDemo = source.slice(positions[3],positions[4]);
-  const mainFeaturesDemo = source.slice(positions[4]);
+  const schemaFile = await readSqlSections("schema.sql", ["base-schema", "schema-updates"]);
+  const [schema, updates] = schemaFile.sections;
+  const seedFile = schemaOnly
+    ? undefined
+    : await readSqlSections("seed.sql", ["demo-seed", "student-demo", "main-features-demo"]);
+  const [seed, studentDemo, mainFeaturesDemo] = seedFile?.sections ?? [];
   const demoPassword = process.env.DEMO_PASSWORD;
   let demoPasswordHash;
   if (!schemaOnly && !localStart && demoPassword) {
@@ -74,7 +74,7 @@ try {
       );
   }
   console.log(
-    "Applying db/smart-university.sql (" +
+    "Applying db/schema.sql" + (schemaOnly ? "" : " and db/seed.sql") + " (" +
       (schemaOnly
         ? "schema only"
         : seedOnly
@@ -85,7 +85,10 @@ try {
       ") …",
   );
   // Keep guarded schema updates before seed-only runs, matching the existing launcher behavior.
-  await runSql(connection, preamble + (seedOnly ? "" : schema) + updates);
+  // Both files include the same session preamble for standalone import; run it once here.
+  await runSql(connection, schemaFile.preamble);
+  if (!seedOnly) await runSql(connection, schema);
+  await runSql(connection, updates);
   let applySeed = !schemaOnly;
   if (localStart) {
     const [[accounts]] = await connection.query(
