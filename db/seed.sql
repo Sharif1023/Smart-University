@@ -3,7 +3,7 @@
 -- Apply db/schema.sql first; select the SAME target database before importing.
 -- Compatible with MySQL 8.0.16+ / MariaDB 10.11+; execute the WHOLE file.
 -- No database is selected, created, dropped or reset by this file.
--- Keep all three @campus-section markers: db/setup.js uses their release guards.
+-- Keep all three @campus-section markers: db/setup.ts uses their release guards.
 -- Default demo password: CampusDemo2026!
 -- Optional: set @campus_demo_password_hash to a precomputed scrypt hash first.
 -- The npm setup runner hashes an optional .env DEMO_PASSWORD before seeding.

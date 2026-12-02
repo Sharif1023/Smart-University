@@ -7,9 +7,9 @@
 | অংশ | প্রযুক্তি | কী কাজে ব্যবহার হয়েছে |
 |---|---|---|
 | Frontend | React 19, TypeScript 5.9, HTML ও CSS | Portal-এর পেজ, ফর্ম ও মোবাইলে ব্যবহারযোগ্য ডিজাইন |
-| Backend | Node.js, JavaScript ও Express 5 | API, request processing ও কাজের নিয়ম পরিচালনা |
+| Backend | Node.js, TypeScript ও Express 5 | API, request processing ও কাজের নিয়ম পরিচালনা |
 | Database | MySQL / MariaDB, `mysql2` | তথ্য সংরক্ষণ এবং backend-এর সঙ্গে database সংযোগ |
-| Build ও packages | Vite 7, npm | Development server, অ্যাপ build ও dependency পরিচালনা |
+| Build ও packages | Vite 7, React Fast Refresh, `tsx`, npm | Live development, TypeScript চালানো, build ও dependency পরিচালনা |
 | API communication | Browser Fetch API, HTTP ও JSON | Frontend ও backend-এর মধ্যে তথ্য আদান-প্রদান |
 | Login ও password | Cookie-based sessions, Node.js Crypto (`scrypt`) | Login session ও password hashing |
 | API protection | Helmet, `express-rate-limit` | Security headers ও নির্দিষ্ট API-তে request limit |
@@ -115,7 +115,20 @@ Seed করার সময় `.env`-এ `DEMO_PASSWORD` দেওয়া থাক
 
 ## কোড পরিবর্তনের সময়
 
-Database setup-এর পরে `.env`-এ `APP_ORIGIN=http://localhost:5173` দিয়ে `npm.cmd run dev` চালান। Browser-এ `http://localhost:5173` খুলুন। পরে `npm.cmd start` ব্যবহার করলে origin আবার `http://localhost:4000` দিন; Windows launcher নিজের origin ঠিক করে নেয়।
+MySQL চালু এবং database setup করা থাকলে project folder থেকে চালান:
+
+```powershell
+npm.cmd run dev
+```
+
+অথবা `START-DEV.cmd` খুলুন। VS Code থেকে **F5 → ERP: Live development** দিয়েও চালাতে পারবেন। Browser নিজে খুলবে; সাধারণ ঠিকানা `http://127.0.0.1:5173`। Port ব্যস্ত থাকলে terminal-এর নতুন ঠিকানা ব্যবহার করুন। `.env`-এর origin আলাদা করে বদলাতে হবে না।
+
+- `.tsx` বা CSS পরিবর্তন করে **Ctrl+S** দিলে browser-এ update দেখা যাবে।
+- Backend `.ts` পরিবর্তন করলে API server নিজে restart হবে এবং browser আবার বর্তমান পেজের তথ্য আনবে।
+- TypeScript-এর ভুল terminal ও VS Code-এ দেখা যাবে। বন্ধ করতে **Ctrl+C** চাপুন।
+- `.env` পরিবর্তনের পরে development আবার চালান। SQL পরিবর্তন প্রয়োগ করতে প্রযোজ্য database command চালাতে হবে।
+
+যাচাই করতে `npm.cmd run typecheck`, `npm.cmd test` ও `npm.cmd run build` ব্যবহার করুন। সব নিজস্ব application/script source `.ts`/`.tsx`-এ আছে; `dist/`-এর browser files build-এর সময় তৈরি হয়।
 
 ## সাধারণ সমস্যার সমাধান
 

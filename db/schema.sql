@@ -3,7 +3,7 @@
 -- Apply this file before db/seed.sql; select your target database first.
 -- Compatible with MySQL 8.0.16+ / MariaDB 10.11+; execute the WHOLE file.
 -- No database is selected, created, dropped or reset by this file.
--- Keep both @campus-section markers: db/setup.js uses them for setup modes.
+-- Keep both @campus-section markers: db/setup.ts uses them for setup modes.
 -- MySQL DDL commits implicitly; the whole import is NOT an atomic transaction.
 
 SET NAMES utf8mb4;

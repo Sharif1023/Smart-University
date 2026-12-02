@@ -3,6 +3,8 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
     "paths": { "@/*": ["./web/*"] },
     "jsx": "react-jsx",
     "strict": true,
@@ -10,5 +12,5 @@
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["web"]
+  "include": ["web", "server", "db/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "vite.config.ts"]
 }

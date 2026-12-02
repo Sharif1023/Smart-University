@@ -138,7 +138,7 @@ Student Portal ঠিকভাবে চালানোর জন্য Admin pa
 |---|---|
 | `db/schema.sql` | Structure, relation, প্রয়োজনীয় system metadata ও guarded migrations |
 | `db/seed.sql` | Demo accounts ও সম্পর্কযুক্ত sample data |
-| `db/setup.js` | Schema-only, seed-only, full setup ও local-start mode চালানো |
+| `db/setup.ts` | Schema-only, seed-only, full setup ও local-start mode চালানো |
 
 ## ৮. কোন কোড কোথায়
 
@@ -151,26 +151,27 @@ Student Portal ঠিকভাবে চালানোর জন্য Admin pa
 | Student module exports | `web/portals/student/index.ts` |
 | Shared thesis workspace | `web/features/thesis/ThesisWorkspace.tsx` |
 | Login ও password page | `web/features/auth/` |
-| Student profile API | `server/modules/student/profile.routes.js` |
-| Enrollment / Retake / Recourse / Drop API | `server/modules/student/courses.routes.js` |
-| Correction, evaluation, email, advising ও curriculum API | `server/modules/student/portal.routes.js` |
-| Report, material ও digital ID API | `server/modules/student/services.routes.js` |
-| Thesis API | `server/modules/student/thesis.routes.js` |
-| Student যোগ ও maintenance API | `server/modules/admin/students.routes.js` |
-| Staff Student Requests | `web/portals/shared/requests/`, `server/modules/staff/inbox.routes.js` |
+| Student profile API | `server/modules/student/profile.routes.ts` |
+| Enrollment / Retake / Recourse / Drop API | `server/modules/student/courses.routes.ts` |
+| Correction, evaluation, email, advising ও curriculum API | `server/modules/student/portal.routes.ts` |
+| Report, material ও digital ID API | `server/modules/student/services.routes.ts` |
+| Thesis API | `server/modules/student/thesis.routes.ts` |
+| Student যোগ ও maintenance API | `server/modules/admin/students.routes.ts` |
+| Staff Student Requests | `web/portals/shared/requests/`, `server/modules/staff/inbox.routes.ts` |
 | Shared staff workflow ও validation | `server/modules/staff/operations/` |
 | Database, security ও সাধারণ validation | `server/core/` |
 
-ফাইলগুলো portal ও feature অনুযায়ী ভাগ করা হয়েছে। একই workflow-এর permission/validation অপ্রয়োজনে প্রতিটি portal-এ আলাদা করে লেখা হয়নি। `@/` import alias `web/`-এর পথ ব্যবহার করে; deprecated `baseUrl` বাদ দিয়ে configuration ঠিক করা হয়েছে।
+ফাইলগুলো portal ও feature অনুযায়ী ভাগ করা হয়েছে। একই workflow-এর permission/validation অপ্রয়োজনে প্রতিটি portal-এ আলাদা করে লেখা হয়নি। `@/` import alias `web/`-এর পথ ব্যবহার করে; deprecated `baseUrl` বাদ দিয়ে configuration ঠিক করা হয়েছে। Backend, database runner ও launcher-সহ নিজস্ব source `.ts`/`.tsx`-এ রূপান্তর করা হয়েছে।
 
 ## ৯. যাচাই করা কাজ
 
 পূর্ববর্তী implementation ও সর্বশেষ পরিবর্তনের পরীক্ষায়:
 
-- TypeScript typecheck ও production build সফল হয়েছে।
+- Frontend, backend, database runner ও scripts-এর strict TypeScript typecheck এবং production build সফল হয়েছে।
+- `npm.cmd test`-এ SQL parser, date/time/image validation, password hashing ও backup protection-এর ৯টি regression test সফল হয়েছে।
 - সাতটি role মিলিয়ে desktop ও mobile width-এ **১০৬টি page/viewport check** সফল হয়েছে। এর মধ্যে Student-এর ২৪টি route দুই আকারে পরীক্ষা করা হয়েছে।
 - ওই browser পরীক্ষায় JavaScript/API error ও page-width overflow পাওয়া যায়নি।
-- Student request → সংশ্লিষ্ট staff decision → Student-এর updated record flow পরীক্ষা করা হয়েছে, যার মধ্যে enrollment approval, payment, advising, library ও thesis workflow আছে।
+- নতুন test database-এ Student request → সংশ্লিষ্ট staff decision → Student-এর updated record মিলিয়ে ১৭টি connected workflow সফল হয়েছে, যার মধ্যে enrollment approval, payment, advising, library ও thesis workflow আছে।
 - Profile update, photo upload/readback, নিয়ন্ত্রিত identity field পরিবর্তনের বাধা এবং password/session flow পরীক্ষা করা হয়েছে।
 - Protected report PDF ও অন্য role/student-এর তথ্য access-এর বাধা পরীক্ষা করা হয়েছে।
 - আলাদা test database-এ schema-only, seed-only, full setup, fresh/repeated local startup ও সরাসরি SQL import পরীক্ষা সফল হয়েছে।
@@ -198,3 +199,7 @@ Student Portal ঠিকভাবে চালানোর জন্য Admin pa
 MySQL চালু করে `START-WINDOWS.cmd` খুলুন। নতুন করে manual setup বা পুরোনো data রেখে চালানোর জন্য [README.md](README.md)-এর সংশ্লিষ্ট ধাপ অনুসরণ করুন।
 
 Student হিসেবে login করে **Enrollment**, **My Courses**, **Results**, **Reports** ও **Student Accounts** দেখুন। Approval পরীক্ষা করতে Advisor/Admin দিয়ে **Student Requests** খুলে request-এর সিদ্ধান্ত দিন; Student Portal-এ **Refresh** করে পরিবর্তন দেখুন।
+
+## ১২. VS Code থেকে live development
+
+`npm.cmd run dev`, `START-DEV.cmd` অথবা VS Code-এর **F5 → ERP: Live development** দিয়ে development চালানো যায়। Save করলে React/CSS update দেখা যায়; backend TypeScript বদলালে API restart ও browser reload হয়। বিস্তারিত চালানোর নিয়ম README-তে আছে।

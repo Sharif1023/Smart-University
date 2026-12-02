@@ -7,5 +7,10 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-node scripts\windows.js
+if not exist "node_modules\tsx\package.json" (
+ echo Run npm.cmd ci in this project folder first.
+ pause
+ exit /b 1
+)
+node --import tsx scripts\windows.ts
 if errorlevel 1 pause

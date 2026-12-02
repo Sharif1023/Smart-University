@@ -1,6 +1,9 @@
-import {useState,type FormEvent} from "react";
-import {api,Brand,Status,type User} from "@/shared";
+
+import { useState, type FormEvent } from "react";
+import { api, Brand, Status, type User } from "@/shared";
+
 const DEMO_PASSWORD = "CampusDemo2026!";
+
 const demoAccounts = [
   { role: "ADMIN", label: "Admin", email: "admin@campus.test" },
   { role: "STUDENT", label: "Student", email: "student@campus.test" },
@@ -18,21 +21,34 @@ const demoAccounts = [
     email: "thesis_supervisor@campus.test",
   },
 ] as const;
-export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
-  const [err, error] = useState(""),
-    [busy, setBusy] = useState(false);
+
+export default function Login({
+  onLogin,
+}: {
+  onLogin: (u: User) => void;
+}) {
+  const [err, error] = useState("");
+  const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [selectedDemo, setSelectedDemo] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     const form = new FormData(e.currentTarget);
+
     setBusy(true);
     error("");
+
     try {
       onLogin(
-        (await api<User>("/auth/login", "POST", Object.fromEntries(form))).data,
+        (await api<User>(
+          "/auth/login",
+          "POST",
+          Object.fromEntries(form)
+        )).data
       );
     } catch (e) {
       error((e as Error).message);
@@ -40,43 +56,63 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       setBusy(false);
     }
   }
+
   return (
     <main className="login">
       <section className="identity">
         <Brand />
+
         <div className="login-welcome">
           <span className="login-eyebrow">UNIVERSITY PORTAL</span>
           <div className="rule" />
+
           <h1>
             Smart University
             <br />
             ERP
           </h1>
+
           <p>Everything for your semester, in one place.</p>
-          <div className="login-feature-list" aria-label="Portal features">
+
+          <div
+            className="login-feature-list"
+            aria-label="Portal features"
+          >
             <span>Courses & registration</span>
             <span>Results & attendance</span>
             <span>Fees & campus services</span>
           </div>
         </div>
-        <span className="login-footer">A clearer way to stay on track.</span>
+
+        <span className="login-footer">
+          A clearer way to stay on track.
+        </span>
       </section>
+
       <section className="loginform">
         <form onSubmit={submit}>
           <div className="login-form-heading">
             <span className="login-form-icon" aria-hidden="true">
               ↗
             </span>
+
             <div>
               <h2>Welcome back</h2>
-              <p className="muted">Sign in to continue to your workspace.</p>
+              <p className="muted">
+                Sign in to continue to your workspace.
+              </p>
             </div>
           </div>
-          <section className="demo-picker" aria-label="Demo accounts">
+
+          <section
+            className="demo-picker"
+            aria-label="Demo accounts"
+          >
             <div className="demo-picker-heading">
               <strong>Quick fill</strong>
               <span>Choose a demo role to fill in the form.</span>
             </div>
+
             <div
               className="demo-account-list"
               role="group"
@@ -101,22 +137,19 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
                 </button>
               ))}
             </div>
-            {selectedDemo ? (
+
+            {selectedDemo && (
               <p className="demo-password-note" role="status">
                 {
-                  demoAccounts.find((account) => account.role === selectedDemo)
-                    ?.label
+                  demoAccounts.find(
+                    (account) => account.role === selectedDemo
+                  )?.label
                 }{" "}
                 selected. Email and demo password filled below.
               </p>
-            ) : (
-              <p className="demo-password-note">
-                Demo password: <code>{DEMO_PASSWORD}</code>. If you changed{" "}
-                <code>DEMO_PASSWORD</code> in <code>.env</code>, replace it
-                below.
-              </p>
             )}
           </section>
+
           <label>
             University email
             <input
@@ -134,8 +167,10 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
               placeholder="name@university.edu"
             />
           </label>
+
           <div className="login-password-field">
             <label htmlFor="login-password">Password</label>
+
             <span className="password-entry">
               <input
                 id="login-password"
@@ -151,10 +186,13 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
                 autoComplete="current-password"
                 required
               />
+
               <button
                 className="password-toggle"
                 type="button"
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={
+                  showPassword ? "Hide password" : "Show password"
+                }
                 aria-pressed={showPassword}
                 disabled={busy}
                 onClick={() => setShowPassword((value) => !value)}
@@ -163,14 +201,20 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
               </button>
             </span>
           </div>
+
           {err && (
             <div className="login-error">
               <Status error={err} />
             </div>
           )}
-          <button className="primary login-submit" disabled={busy}>
+
+          <button
+            className="primary login-submit"
+            disabled={busy}
+          >
             {busy ? "Signing in…" : "Sign in →"}
           </button>
+
           <p className="login-secure-note">
             <span aria-hidden="true">●</span> Your sign-in is protected by your
             university account.
